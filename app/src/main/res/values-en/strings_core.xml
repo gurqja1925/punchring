@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="core_service_summary">Shows your battery level around the front camera</string>
+    <string name="core_service_description">PunchRing needs this permission to draw your battery level around the front camera. It checks which app is in front, so it can hide the ring in banking apps and the like and change its look per app. Only if you turn on “Match the background” does it take a screenshot now and then, measure the color of the status bar area, and discard it right away. It never reads the text or content on your screen, never saves a screenshot, and does not use the internet.</string>
+    <string name="core_notice_service">PunchRing notifications and music</string>
+    <string name="core_timer">Timer</string>
+    <string name="core_timer_on">Running</string>
+    <string name="core_timer_done">Time is up</string>
+    <string name="core_minutes">%d min</string>
+    <string name="core_timer_running">Timer countdown</string>
+    <string name="core_timer_ringing">Timer alarm</string>
+    <string name="core_timer_paused">Timer paused</string>
+    <string name="core_pause">Pause</string>
+    <string name="core_resume">Resume</string>
+    <string name="core_more">+1 min</string>
+    <string name="core_cancel">Turn off</string>
+    <string name="core_silence">Stop</string>
+    <string name="core_shortcut_timer">Timer on/off</string>
+    <string name="core_shortcut_5">5-min timer</string>
+    <string name="core_shortcut_10">10-min timer</string>
+    <string name="core_mobile">Mobile</string>
+    <!-- 상단바 아이콘 -->
+    <string name="core_icon_clock">Clock</string>
+    <string name="core_icon_battery">Battery</string>
+    <string name="core_icon_wifi">Wi-Fi</string>
+    <string name="core_icon_mobile">Mobile signal</string>
+    <string name="core_icon_airplane">Airplane mode</string>
+    <string name="core_icon_bluetooth">Bluetooth</string>
+    <string name="core_icon_vibrate">Vibrate</string>
+    <string name="core_icon_mute">Silent</string>
+    <string name="core_icon_dnd">Do Not Disturb</string>
+    <string name="core_icon_alarm">Alarm</string>
+    <string name="core_icon_vpn">VPN</string>
+    <string name="core_icon_hotspot">Hotspot</string>
+    <string name="core_icon_location">Location</string>
+    <string name="core_icon_nfc">NFC</string>
+    <string name="core_icon_cast">Cast</string>
+    <string name="core_icon_data_saver">Data saver</string>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:clipToOutline="true"
+    android:padding="6dp">
+    <AnalogClock android:id="@+id/widget_hands" android:layout_width="match_parent" android:layout_height="match_parent" android:dial="@drawable/clock_orbits" android:hand_hour="@drawable/clock_orbit_hour" android:hand_minute="@drawable/clock_orbit_minute" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextClock android:id="@+id/widget_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:fallbackLineSpacing="false" android:includeFontPadding="false" android:textColor="@color/ink" />
+        <TextClock android:id="@+id/widget_date" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:maxLines="1" android:fallbackLineSpacing="false" android:includeFontPadding="false" android:textColor="@color/ink" />
+    </LinearLayout>
+</FrameLayout>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0D0F12</color>
+    <color name="surface">#1A1D22</color>
+    <color name="ink">#ECEFF3</color>
+    <color name="ink2">#A9B0BB</color>
+    <color name="line">#363B44</color>
+    <color name="field">#2A2E35</color>
+    <color name="fill">#ECEFF3</color>
+    <color name="on_fill">#15181D</color>
+    <color name="done">#74DBA0</color>
+    <color name="press">#2EECEFF3</color>
+    <color name="stage">#23272E</color>
+    <color name="stage_line">#3A404A</color>
+</resources>

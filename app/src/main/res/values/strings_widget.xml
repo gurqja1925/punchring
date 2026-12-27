@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_name">배터리 링과 시간</string>
+    <string name="widget_description">배터리를 링으로, 가운데에 시간을 보여 줘요</string>
+    <string name="widget_clock_name">시계</string>
+    <string name="widget_clock_description">큰 숫자, 바늘, 궤도 같은 시계 여덟 가지</string>
+    <string name="widget_calendar_name">달력</string>
+    <string name="widget_calendar_description">한 주나 한 달. 달 이름을 누르면 바뀌어요</string>
+    <!-- 위젯이 읽어 주는 말 -->
+    <string name="widget_battery_level">배터리 %d%%</string>
+    <string name="widget_battery_charging">배터리 %d%%, 충전 중</string>
+    <string name="widget_wifi_level">와이파이 네 칸 중 %d칸</string>
+    <string name="widget_wifi_off">와이파이 끊김</string>
+    <string name="widget_cell_level">통신 신호 네 칸 중 %d칸</string>
+    <string name="widget_today_is">오늘, %d일</string>
+    <string name="widget_month_back">지난달</string>
+    <string name="widget_month_next">다음 달</string>
+    <string name="widget_week_back">지난주</string>
+    <string name="widget_week_next">다음 주</string>
+    <string name="widget_to_week">한 주로 바꾸기</string>
+    <string name="widget_to_month">한 달로 바꾸기</string>
+    <string name="widget_today">오늘</string>
+    <!-- 시계 디자인. 글줄의 꼴은 날짜 꼴 글자(a h m EEEE)라 그대로 둔다 -->
+    <string name="widget_face_big">큰 숫자</string>
+    <string name="widget_face_stack">위아래</string>
+    <string name="widget_face_lines">글줄</string>
+    <string name="widget_face_flip">넘김판</string>
+    <string name="widget_face_charge">배터리 채움</string>
+    <string name="widget_face_hands">바늘</string>
+    <string name="widget_face_orbit">궤도</string>
+    <string name="widget_face_tuner">눈금판</string>
+    <string name="widget_lines_12">EEEE\na h시\nm분</string>
+    <string name="widget_lines_24">EEEE\nH시\nm분</string>
+    <!-- 설정 화면 -->
+    <string name="widget_look">디자인</string>
+    <string name="widget_show">신호도 넣기</string>
+    <string name="widget_show_wifi">와이파이 세기</string>
+    <string name="widget_show_cell">통신 신호 세기</string>
+    <string name="widget_view">보기</string>
+    <string name="widget_view_week">한 주</string>
+    <string name="widget_view_month">한 달</string>
+    <string name="widget_text">글자</string>
+    <string name="widget_size">크기</string>
+    <string name="widget_smaller">작게</string>
+    <string name="widget_bigger">크게</string>
+    <string name="widget_weight_light">얇게</string>
+    <string name="widget_weight_normal">보통</string>
+    <string name="widget_weight_bold">굵게</string>
+    <string name="widget_weight_black">더 굵게</string>
+    <string name="widget_ink_auto">글자 색 자동</string>
+    <string name="widget_ink_auto_why">배경에서 잘 보이는 색을 골라요.</string>
+    <string name="widget_paper">배경</string>
+    <string name="widget_paper_auto">배경 색 자동</string>
+    <string name="widget_paper_auto_why">밝은 화면에서는 희게, 어두운 화면에서는 검게.</string>
+    <string name="widget_density">진하기</string>
+    <string name="widget_lighter">옅게</string>
+    <string name="widget_denser">진하게</string>
+    <string name="widget_opens">연결할 앱</string>
+    <string name="widget_reset">처음 값으로</string>
+    <string name="widget_done">완료</string>
+</resources>

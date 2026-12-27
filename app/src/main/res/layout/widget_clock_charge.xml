@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 배경이 배터리만큼 찬다. 퍼센트는 시각 위에, 납작하면 옆에 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:clipToOutline="true">
+    <ProgressBar android:id="@+id/widget_fill" style="@android:style/Widget.Material.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:progressDrawable="@drawable/widget_fill" />
+    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:gravity="center" android:orientation="horizontal">
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center_horizontal" android:orientation="vertical">
+            <TextView android:id="@+id/widget_battery" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="2dp" android:maxLines="1" android:fallbackLineSpacing="false" android:includeFontPadding="false" android:textColor="@color/ink" />
+            <TextClock android:id="@+id/widget_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:fallbackLineSpacing="false" android:includeFontPadding="false" android:textColor="@color/ink" />
+        </LinearLayout>
+        <TextView android:id="@+id/widget_battery_side" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:maxLines="1" android:fallbackLineSpacing="false" android:includeFontPadding="false" android:textColor="@color/ink" />
+    </LinearLayout>
+</FrameLayout>

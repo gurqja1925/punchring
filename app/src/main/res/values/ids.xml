@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="action_next" type="id" />
+    <item name="scroll_main" type="id" />
+    <item name="scroll_side" type="id" />
+</resources>

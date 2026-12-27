@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 한국어 문구는 values/ 에 있다. 이 파일은 앱이 한국어를 가졌다고 알리는 표시다:
+     없으면 폰 언어가 [한국어, 영어] 일 때 안드로이드가 영어를 고른다. -->
+<resources>
+    <string name="app_name">펀치링</string>
+</resources>

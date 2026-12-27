@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="scroll_presets" type="id" />
+    <item name="scroll_styles" type="id" />
+</resources>

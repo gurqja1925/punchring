@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 작은 위젯: 링 안에 시간과 배터리 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:padding="8dp">
+    <ImageView android:id="@+id/widget_ring" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" />
+    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextClock android:id="@+id/widget_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:format12Hour="h:mm" android:format24Hour="H:mm" android:includeFontPadding="false" android:maxLines="1" android:textColor="@color/ink" android:textSize="20sp" />
+        <TextView android:id="@+id/widget_battery" android:importantForAccessibility="no" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:layout_marginTop="2dp" android:textColor="@color/ink2" android:textSize="13sp" />
+        <ImageView android:id="@+id/widget_net" android:layout_width="wrap_content" android:layout_height="12dp" android:layout_marginTop="3dp" android:adjustViewBounds="true" android:visibility="gone" />
+    </LinearLayout>
+</FrameLayout>

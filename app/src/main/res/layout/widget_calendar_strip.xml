@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 한 줄짜리 자리: 이레와, 넓으면 양 끝에 앞뒤 단추 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingVertical="6dp">
+    <ImageView android:id="@+id/widget_back" android:layout_width="44dp" android:layout_height="match_parent" android:background="?android:attr/selectableItemBackgroundBorderless" android:padding="12dp" android:scaleX="-1" android:scaleType="centerInside" android:src="@drawable/ic_chevron" android:visibility="gone" />
+    <LinearLayout android:id="@+id/widget_days" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical">
+        <LinearLayout android:id="@+id/widget_weekdays" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="2dp" android:orientation="horizontal" />
+        <LinearLayout android:id="@+id/widget_weeks" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="vertical" />
+    </LinearLayout>
+    <ImageView android:id="@+id/widget_next" android:layout_width="44dp" android:layout_height="match_parent" android:background="?android:attr/selectableItemBackgroundBorderless" android:padding="12dp" android:scaleType="centerInside" android:src="@drawable/ic_chevron" android:visibility="gone" />
+</LinearLayout>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 넘김판 한 장. 가운데 선이 접히는 곳 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_card" android:layout_width="wrap_content" android:layout_height="wrap_content" android:background="@drawable/widget_card">
+    <TextClock android:id="@+id/widget_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:maxLines="1" android:fallbackLineSpacing="false" android:includeFontPadding="false" android:textColor="@color/ink" />
+    <ImageView android:id="@+id/widget_fold" android:importantForAccessibility="no" android:layout_width="match_parent" android:layout_height="1.5dp" android:layout_gravity="center" android:background="@android:color/white" />
+</FrameLayout>

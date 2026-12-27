@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 앱 아이콘을 길게 누르면 나오는 것. minutes 가 없으면 설정한 시간으로 켜거나 끈다 -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="timer" android:icon="@drawable/ic_shortcut_timer" android:shortcutShortLabel="@string/core_shortcut_timer">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.punchring" android:targetClass="app.punchring.core.TimerShortcut" />
+    </shortcut>
+    <shortcut android:shortcutId="timer5" android:icon="@drawable/ic_shortcut_timer" android:shortcutShortLabel="@string/core_shortcut_5">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.punchring" android:targetClass="app.punchring.core.TimerShortcut">
+            <extra android:name="minutes" android:value="5" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="timer10" android:icon="@drawable/ic_shortcut_timer" android:shortcutShortLabel="@string/core_shortcut_10">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.punchring" android:targetClass="app.punchring.core.TimerShortcut">
+            <extra android:name="minutes" android:value="10" />
+        </intent>
+    </shortcut>
+</shortcuts>

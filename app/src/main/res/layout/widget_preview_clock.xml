@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 고르는 창의 미리보기: 시 위, 분 아래 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/widget_bg">
+    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:gravity="center_horizontal" android:orientation="vertical">
+        <TextClock android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif-black" android:format12Hour="hh" android:format24Hour="HH" android:textSize="60dp" android:fallbackLineSpacing="false" android:includeFontPadding="false" android:textColor="@color/ink" />
+        <TextClock android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="-8dp" android:fontFamily="sans-serif-light" android:format12Hour="mm" android:format24Hour="mm" android:textSize="60dp" android:fallbackLineSpacing="false" android:includeFontPadding="false" android:textColor="@color/ink" />
+    </LinearLayout>
+</FrameLayout>

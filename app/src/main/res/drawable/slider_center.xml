@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 가운데가 0 인 슬라이더: 왼쪽부터 채우지 않고 가운데 눈금만 둔다 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:gravity="fill_horizontal|center_vertical" android:height="6dp"><shape><corners android:radius="3dp" /><solid android:color="@color/line" /></shape></item>
+    <item android:gravity="center" android:width="3dp" android:height="16dp"><shape><corners android:radius="1.5dp" /><solid android:color="@color/ink2" /></shape></item>
+</layer-list>

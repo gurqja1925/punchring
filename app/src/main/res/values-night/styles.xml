@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="App.Base" parent="android:Theme.Material.NoActionBar" />
+    <style name="App.Dialog.Base" parent="android:Theme.Material.Dialog.Alert" />
+    <bool name="light_bars">false</bool>
+</resources>

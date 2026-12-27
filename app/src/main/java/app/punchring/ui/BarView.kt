@@ -1,0 +1,717 @@
+package app.punchring.ui
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.os.SystemClock
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewOutlineProvider
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import android.view.animation.PathInterpolator
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import app.punchring.R
+import app.punchring.model.BarShape
+import app.punchring.model.CardPlace
+import app.punchring.model.Hub
+import app.punchring.model.Knob
+import app.punchring.model.Live
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * 링 옆 바. 평소엔 링을 감싼 알약, 누르면 카드. 쌓인 알림 목록([openShelf])도 이 카드로 보인다.
+ * 창은 늘 보이는 크기만큼만 쓰고, 자리가 바뀌면 [onWindow] 로 화면 좌표를 알린다.
+ */
+class BarView(context: Context, private val onWindow: (Rect) -> Unit, private val onLongPress: () -> Unit) : FrameLayout(context) {
+    private var cx = 0f
+    private var cy = 0f
+    private var ring = 0f
+    private var screenW = 0
+    private var screenH = 0
+    private var nav = 0f                        // 화면 맨 아래 시스템 막대의 키
+
+    private var shape = BarShape.PILL
+    private var spot = CardPlace.OVER_RING
+    private var wave = false
+    private var bareInk = INK
+    private val over get() = spot == CardPlace.OVER_RING
+    /** 알약이 자라지 않고 카드가 딴 자리에서 뜨는 동안. 창은 카드만 하다 */
+    private val away get() = !over && (expanded || open > 0f)
+
+    private var items: List<Live> = emptyList()
+    private var current: Live? = null
+    private var shelf: List<Live.Notice>? = null   // 쌓인 알림을 펼쳐 놓았으면 그 목록
+    private var listed: List<Live.Notice>? = null  // 지금 줄로 만들어 놓은 목록
+    var expanded = false
+        private set
+    /** 바깥을 눌러 접힌 때. 바깥이 링이었다면 곧이어 오는 링 누름이 다시 펼치지 않게 한다. */
+    var outsideAt = 0L
+        private set
+    val showing get() = current != null || shelf != null
+    /** 화면이 켜져 있고 절전이 아닐 때만 true */
+    var lively = true
+        set(v) { if (field != v) { field = v; beat.invalidate() } }
+
+    private val window = Rect()
+    private val pillBox = RectF()
+    private val cardBox = RectF()
+    private var open = 0f                       // 0 알약, 1 카드
+    private var anim: ValueAnimator? = null
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val box = RectF()
+    private val clip = Path()
+    private val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply { maskFilter = BlurMaskFilter(dp(5).toFloat(), BlurMaskFilter.Blur.NORMAL) }
+
+    // 알약
+    private val pillIcon = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; outlineProvider = round(6) }
+    private val pillText = context.text("", 13f, INK, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; fontFeatureSettings = "tnum"; includeFontPadding = false; gravity = Gravity.CENTER_VERTICAL }
+
+    /** 노래가 나오는 동안 오르내리는 막대 넷. 멈추면 낮게 눕는다 */
+    private val beat = object : View(context) {
+        override fun onDraw(c: Canvas) {
+            val on = (current as? Live.Music)?.playing == true
+            val move = on && lively && ValueAnimator.areAnimatorsEnabled()
+            val t = if (move) SystemClock.uptimeMillis() % 3_600_000 / 1000f else 0.35f
+            val w = width / 5.8f
+            fill.style = Paint.Style.FILL; fill.color = if (shape == BarShape.BARE) bareInk else INK
+            for (i in 0..3) {
+                val k = if (on) 0.56f + 0.24f * sin(t * (5.1f + i * 1.3f) + i * 1.9f) + 0.18f * sin(t * (8.3f - i) + i) else 0.2f
+                val x = i * w * 1.6f
+                c.drawRoundRect(x, height / 2f * (1 - k), x + w, height / 2f * (1 + k), w / 2, w / 2, fill)
+            }
+            if (move) postInvalidateDelayed(80)   // 안 보이면 onDraw 가 안 불려 저절로 멈춘다
+        }
+    }
+
+    // 카드
+    private val source = context.text("", 13f, INK2).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER_VERTICAL }
+    private val count = context.text("", 13f, INK2).apply { maxLines = 1; gravity = Gravity.CENTER_VERTICAL or Gravity.END; fontFeatureSettings = "tnum" }
+    private val art = ImageView(context).apply { clipToOutline = true; outlineProvider = round(12) }
+    private val title = context.text("", 17f, INK, true).apply { ellipsize = TextUtils.TruncateAt.END; fontFeatureSettings = "tnum" }
+    private val body = context.text("", 14f, INK2).apply { ellipsize = TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }
+    private val head = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(art, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(14) })
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(title); addView(body)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+    private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+        progressDrawable = context.getDrawable(R.drawable.bar_progress); max = 1000; minHeight = dp(4); maxHeight = dp(4)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val passed = context.text("", 12f, INK2).apply { fontFeatureSettings = "tnum" }
+    private val total = context.text("", 12f, INK2).apply { fontFeatureSettings = "tnum" }
+    private val times = LinearLayout(context).apply { addView(passed, LinearLayout.LayoutParams(0, -2, 1f)); addView(total) }
+    private val play = button(R.drawable.ic_pause, R.string.bar_pause, 56, true) { Hub.actions?.togglePlay() }
+    private val shuffle = button(R.drawable.ic_ring_shuffle, R.string.bar_shuffle, 48, false) { Hub.actions?.toggleShuffle() }
+    private val repeat = button(R.drawable.ic_ring_repeat, R.string.bar_repeat, 48, false) { Hub.actions?.cycleRepeat() }
+    private val controls = LinearLayout(context).apply {
+        gravity = Gravity.CENTER
+        addView(shuffle)
+        addView(button(R.drawable.ic_previous, R.string.bar_previous, 48, false) { Hub.actions?.previous() })
+        addView(play, LinearLayout.LayoutParams(dp(56), dp(56)))
+        addView(button(R.drawable.ic_next, R.string.bar_next, 48, false) { Hub.actions?.next() })
+        addView(repeat)
+    }
+    private val cancel = action(R.string.bar_timer_cancel, false) { Hub.actions?.cancelTimer(); collapse() }
+    private val extend = action(R.string.bar_timer_extend, false) { Hub.actions?.extendTimer() }
+    private val hold = action(R.string.bar_timer_pause, true) { Hub.actions?.toggleTimer() }
+    private val stop = action(R.string.bar_timer_stop, true) { Hub.actions?.silenceTimer(); collapse() }
+    private val timerRow = LinearLayout(context).apply {
+        for (v in listOf(cancel, extend, hold, stop)) addView(v, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4); marginEnd = dp(4) })
+    }
+    private val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val list = ScrollView(context).apply { addView(rows); overScrollMode = OVER_SCROLL_NEVER }
+    private val card = object : LinearLayout(context) {
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            info.addAction(AccessibilityAction.ACTION_DISMISS)
+            info.addAction(AccessibilityAction.ACTION_COLLAPSE)
+            if (items.size > 1 && shelf == null) info.addAction(AccessibilityAction(R.id.action_next, context.getString(R.string.bar_step)))
+        }
+        override fun performAccessibilityAction(action: Int, args: android.os.Bundle?): Boolean {
+            when (action) {
+                AccessibilityAction.ACTION_DISMISS.id -> dismiss()
+                AccessibilityAction.ACTION_COLLAPSE.id -> collapse()
+                R.id.action_next -> step(1)
+                else -> return super.performAccessibilityAction(action, args)
+            }
+            return true
+        }
+    }.apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(18), 0, dp(18), dp(16))
+        addView(head)
+        addView(progress, LinearLayout.LayoutParams(-1, dp(4)).apply { topMargin = dp(14) })
+        addView(times, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
+        addView(timerRow, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(14); marginStart = -dp(4); marginEnd = -dp(4) })
+        addView(list, LinearLayout.LayoutParams(-1, -2).apply { marginStart = -dp(8); marginEnd = -dp(8) })   // 줄의 누르는 바탕만큼 넓혀 아이콘이 제목과 나란하게
+        setOnClickListener { if (shelf == null) current?.let { if (it !is Live.Timer && it !is Live.Recording) Hub.actions?.open(it) }; collapse() }
+    }
+
+    init {
+        setWillNotDraw(false)
+        clipChildren = false
+        for (v in listOf(pillIcon, pillText, beat, source, count, card)) addView(v, LayoutParams(-2, -2))
+        setOnClickListener { if (expanded) collapse() else if (ringing) Hub.actions?.silenceTimer() else expand() }
+        setOnLongClickListener { if (!expanded) onLongPress(); !expanded }
+    }
+
+    // ── 자리 ──────────────────────────────────────────────
+
+    /** 바 모양과 카드 자리. [ink] 는 바탕 없는 바의 글자 색 */
+    fun dress(shape: BarShape, spot: CardPlace, wave: Boolean, ink: Int) {
+        if (shape == this.shape && spot == this.spot && wave == this.wave && ink == bareInk) return
+        this.shape = shape; this.spot = spot; this.wave = wave; bareInk = ink
+        if (showing) bind(current)
+    }
+
+    /** 화면 자국 막기: 오래 떠 있는 알약의 글과 아이콘만 1px 옮긴다 */
+    fun drift(x: Float, y: Float) { for (v in listOf(pillIcon, pillText, beat)) { v.translationX = x; v.translationY = y } }
+
+    /** 링의 가운데·바깥 반지름과 화면 크기, 맨 아래 시스템 막대의 키(px, 화면 좌표) */
+    fun place(cx: Float, cy: Float, ring: Float, screenW: Int, screenH: Int, nav: Float) {
+        this.cx = cx; this.cy = cy; this.ring = ring; this.screenW = screenW; this.screenH = screenH; this.nav = nav
+        if (showing) arrange()
+    }
+
+    private fun arrange() {
+        val side = dp(8).toFloat()
+        val h = max(ring * 2 + dp(8), dp(30).toFloat())
+        val top = max(0f, cy - h / 2)
+        val gap = ring + dp(8)
+        val icon = dp(20).toFloat()
+        val roomL = cx - side
+        val roomR = screenW - side - cx
+        pillText.maxWidth = Int.MAX_VALUE
+        pillText.measure(0, 0)
+        val waving = wave && current is Live.Music
+        val tail = if (waving) dp(16) + dp(7) else 0
+        val split = roomL >= gap + icon + dp(10) && roomR >= gap + dp(56)
+        val room = (if (split) roomR - gap - dp(14) else max(roomL, roomR) - gap - icon - dp(20)) - tail
+        val textW = min(pillText.measuredWidth.toFloat(), min(room, dp(if (split) 116 else 180).toFloat())).coerceAtLeast(0f)
+        val iconX: Float
+        val textX: Float
+        when {
+            split -> { iconX = cx - gap - icon; textX = cx + gap; pillBox.set(iconX - dp(10), top, textX + textW + tail + dp(14), cy + h / 2) }
+            roomL > roomR -> { textX = cx - gap - textW - tail; iconX = textX - dp(6) - icon; pillBox.set(iconX - dp(10), top, cx + ring + dp(4), cy + h / 2) }
+            else -> { iconX = cx + gap; textX = iconX + icon + dp(6); pillBox.set(cx - ring - dp(4), top, textX + textW + tail + dp(14), cy + h / 2) }
+        }
+        if (current == null) pillBox.set(cx - h / 2, top, cx + h / 2, cy + h / 2)   // 알약 없이 연 알림 목록은 링에서 자란다
+
+        // 카드. 링을 덮으면 링이 놓인 줄이 카드의 머리가 되고, 딴 자리면 제 머리 줄을 갖는다
+        val row = if (over) h else dp(44).toFloat()
+        val under = max(cy + h / 2, cy + ring) + dp(6)
+        val ceiling = when (spot) { CardPlace.OVER_RING -> top; CardPlace.UNDER_RING, CardPlace.BOTTOM -> under }
+        val floor = screenH - if (spot == CardPlace.BOTTOM) nav + dp(12) else side
+        val w = min(screenW - side * 2, dp(400).toFloat())
+        val x = (cx - w / 2).coerceIn(side, screenW - side - w)
+        card.setPadding(card.paddingLeft, (row + dp(if (over) 8 else 0)).toInt(), card.paddingRight, card.paddingBottom)
+        card.measure(MeasureSpec.makeMeasureSpec(w.toInt(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(min(floor - ceiling, dp(460).toFloat()).toInt().coerceAtLeast(0), MeasureSpec.AT_MOST))
+        val y = if (spot == CardPlace.BOTTOM) floor - card.measuredHeight else ceiling
+        cardBox.set(x, y, x + w, y + card.measuredHeight)
+
+        window.set(0, 0, 0, 0)
+        if (away) cardBox.roundOut(window)
+        else if (open == 0f && !expanded) pillBox.roundOut(window)
+        else RectF(pillBox).apply { union(cardBox) }.roundOut(window)
+
+        val ox = -window.left.toFloat()
+        val oy = -window.top.toFloat()
+        put(pillIcon, iconX + ox, cy - icon / 2 + oy, icon, icon)
+        put(pillText, textX + ox, cy - h / 2 + oy, textW, h)
+        put(beat, textX + textW + dp(7) + ox, cy - dp(8) + oy, if (waving) dp(16).toFloat() else 0f, dp(16).toFloat())
+        put(card, x + ox, y + oy, w, cardBox.height())
+        if (over) {
+            // 링이 왼쪽 끝이면 앱 이름은 링 오른쪽에 둔다
+            val leftRoom = cx - gap - x - dp(18)
+            if (leftRoom >= dp(64)) put(source, x + dp(18) + ox, cy - h / 2 + oy, leftRoom, h) else put(source, cx + gap + ox, cy - h / 2 + oy, min(x + w - dp(60) - cx - gap, dp(160).toFloat()), h)
+            val rightRoom = x + w - dp(18) - cx - gap
+            val roomy = count.text.isNotEmpty() && rightRoom >= dp(40) && leftRoom >= dp(64)
+            put(count, x + w - dp(18) - dp(40) + ox, cy - h / 2 + oy, if (roomy) dp(40).toFloat() else 0f, h)
+        } else {
+            put(source, x + dp(18) + ox, y + oy, w - dp(36) - dp(48), row)
+            put(count, x + w - dp(18) - dp(40) + ox, y + oy, dp(40).toFloat(), row)
+        }
+
+        onWindow(window)
+        reveal()
+        requestLayout()
+    }
+
+    private fun put(v: View, x: Float, y: Float, w: Float, h: Float) {
+        v.layoutParams = (v.layoutParams as LayoutParams).apply {
+            width = Math.ceil(w.toDouble()).toInt().coerceAtLeast(0); height = h.toInt(); gravity = Gravity.TOP or Gravity.LEFT
+            leftMargin = Math.round(x); topMargin = Math.round(y)
+        }
+    }
+
+    // ── 내용 ──────────────────────────────────────────────
+
+    private val ringing get() = (current as? Live.Timer)?.ringing == true
+
+    fun show(list: List<Live>) {
+        items = list
+        val now = current
+        val next = list.firstOrNull { it is Live.Timer && it.ringing } ?: when {   // 울리는 타이머는 바로 멈출 수 있게 맨 앞에
+            !expanded -> list.firstOrNull()
+            // 펼쳐 읽는 중인 알림은 5초가 지나 목록에서 빠져도 접을 때까지 둔다
+            else -> list.firstOrNull { it.id == now?.id } ?: (now as? Live.Notice).takeIf { shelf == null } ?: list.firstOrNull()
+        }
+        bind(next)
+    }
+
+    /** 쌓인 알림을 카드로 펼친다. 바에 띄울 거리가 없어도, 바를 꺼 두어도 열린다 */
+    fun openShelf(notices: List<Live.Notice>) {
+        shelf = notices
+        listed = null       // 같은 목록이라도 "3분 전"은 새로 센다
+        expanded = true
+        list.scrollTo(0, 0)
+        bind(current)
+        slide(1f)
+    }
+
+    /** 펼쳐 놓은 사이 알림이 오거나 지워졌을 때 */
+    fun refreshShelf(notices: () -> List<Live.Notice>) { if (shelf != null && expanded) { shelf = notices(); bind(current) } }
+
+    private fun str(id: Int, vararg args: Any) = context.getString(id, *args)
+    private fun shown(on: Boolean) = if (on) VISIBLE else GONE
+
+    private fun bind(item: Live?) {
+        val was = current
+        current = item
+        if (!showing) {
+            removeCallbacks(clockTick)
+            expanded = false; open = 0f; anim?.cancel()
+            return
+        }
+        if (was?.id != item?.id) { card.translationX = 0f; card.translationY = 0f; card.alpha = if (expanded) 1f else 0f }
+
+        if (item != null) fill(item)
+        shelf?.let { fillShelf(it) }
+        val music = (item as? Live.Music).takeIf { shelf == null }
+        val timer = (item as? Live.Timer).takeIf { shelf == null }
+        head.visibility = shown(shelf == null)
+        list.visibility = shown(shelf != null)
+        progress.visibility = shown((timer != null && !timer.ringing) || (music != null && music.durationMs > 0))
+        times.visibility = shown(music != null && music.durationMs > 0)
+        controls.visibility = shown(music != null)
+        timerRow.visibility = shown(timer != null)
+        body.visibility = shown(body.text.isNotEmpty())
+        art.visibility = shown(item !is Live.Timer && item !is Live.Recording)
+        if (shelf == null) {
+            val at = items.indexOfFirst { it.id == item?.id }
+            count.text = if (at >= 0 && items.size > 1) "${at + 1}/${items.size}" else ""
+            count.contentDescription = if (count.text.isEmpty()) null else str(R.string.bar_count, items.size, at + 1)
+        }
+        val bare = shape == BarShape.BARE
+        pillText.setTextColor(if (bare) bareInk else INK)
+        if (bare && pillIcon.imageTintList?.defaultColor == Color.WHITE) pillIcon.imageTintList = ColorStateList.valueOf(bareInk)
+        clockTick.run()
+        contentDescription = if (expanded || item == null) null else if (ringing) str(R.string.ring_say_ringing) else str(R.string.bar_say, source.text, pillText.text)
+        card.contentDescription = (if (shelf != null) listOf(source.text) else listOf(source.text, title.text, body.text)).filter { it.isNotEmpty() }.joinToString(", ")
+        arrange()
+    }
+
+    /** 알약과 카드에 거리 하나의 글과 그림을 넣는다 */
+    private fun fill(item: Live) {
+        val music = item is Live.Music
+        title.maxLines = if (music) 1 else 2
+        body.maxLines = if (music) 1 else 5
+        title.textSize = if ((item is Live.Timer && !item.ringing) || item is Live.Recording) 34f else 17f
+        head.gravity = if (item is Live.Notice) Gravity.TOP else Gravity.CENTER_VERTICAL
+        when (item) {
+            is Live.Music -> {
+                source.text = str(R.string.bar_music)
+                icon(item.art, R.drawable.ic_music)
+                pillText.text = item.title
+                title.text = item.title.ifEmpty { str(R.string.bar_no_title) }; body.text = item.artist
+                play.setImageResource(if (item.playing) R.drawable.ic_pause else R.drawable.ic_play)
+                play.contentDescription = str(if (item.playing) R.string.bar_pause else R.string.bar_play)
+                val knobs = item.shuffle != Knob.NONE || item.repeat != Knob.NONE
+                knob(shuffle, item.shuffle, knobs); knob(repeat, item.repeat, knobs)
+                play.layoutParams = (play.layoutParams as LinearLayout.LayoutParams).apply { marginStart = dp(if (knobs) 10 else 20); marginEnd = marginStart }
+                beat.invalidate()
+            }
+            is Live.Notice -> {
+                source.text = item.appName
+                icon(null, R.drawable.ic_notice)
+                item.icon?.let { d ->
+                    // 같은 그림을 두 곳에 쓰면 크기가 섞이니 하나는 새로 만든다
+                    pillIcon.imageTintList = null; art.imageTintList = null; art.background = null; art.setPadding(0, 0, 0, 0)
+                    pillIcon.setImageDrawable(d); art.setImageDrawable(d.constantState?.newDrawable(resources) ?: d)
+                }
+                pillText.text = item.title.ifEmpty { item.appName }
+                title.text = item.title.ifEmpty { str(R.string.bar_new_notice) }
+                body.text = item.text.ifEmpty { if (item.title.isEmpty()) str(R.string.bar_hidden_text) else "" }
+            }
+            is Live.Timer -> {
+                source.text = str(R.string.bar_timer)
+                icon(null, if (item.pausedLeft != null) R.drawable.ic_pause else R.drawable.ic_timer, if (item.ringing) ALERT else Color.WHITE)
+                body.text = if (item.pausedLeft != null && !item.ringing) str(R.string.bar_timer_paused) else ""
+                hold.text = str(if (item.pausedLeft != null) R.string.bar_timer_resume else R.string.bar_timer_pause)
+                for (v in listOf(cancel, hold)) v.visibility = shown(!item.ringing)
+                stop.visibility = shown(item.ringing)
+            }
+            is Live.Recording -> {
+                source.text = str(R.string.bar_recording)
+                icon(null, R.drawable.ic_ring_record, 0xFFFF6A60.toInt())
+                body.text = str(R.string.bar_recording_help)
+            }
+            is Live.Charging -> {
+                source.text = str(R.string.bar_charge)
+                icon(null, R.drawable.ic_bolt, 0xFF5BE08E.toInt())
+                pillText.text = if (item.watts > 0) watts(item.watts) else str(R.string.bar_charging_now)
+                title.text = if (item.watts > 0) str(R.string.bar_charging_watts, watts(item.watts)) else str(R.string.bar_charging_now)
+                body.text = if (item.minutesToFull > 0) str(R.string.bar_full_in, minutes(context, item.minutesToFull)) else ""
+            }
+            is Live.LowBattery -> {
+                source.text = str(R.string.bar_battery)
+                icon(null, R.drawable.ic_battery_low, 0xFFFF7A70.toInt())
+                pillText.text = str(R.string.bar_low, item.percent)
+                title.text = str(R.string.bar_low_title, item.percent); body.text = str(R.string.bar_low_help)
+            }
+        }
+    }
+
+    /** 앱이 안 받는 단추는 없애되, 하나만 받으면 재생 단추가 가운데 남게 빈자리를 둔다. 켜짐은 색 말고 바탕으로도 보인다 */
+    private fun knob(b: ImageButton, k: Knob, any: Boolean) {
+        b.visibility = if (k != Knob.NONE) VISIBLE else if (any) INVISIBLE else GONE
+        b.imageTintList = ColorStateList.valueOf(if (k == Knob.OFF) INK2 else INK)
+        b.background = ripple(if (k == Knob.ON) FIELD else Color.TRANSPARENT, 24)
+        b.stateDescription = when (k) { Knob.ON -> str(R.string.bar_on); Knob.OFF -> str(R.string.bar_off); else -> null }
+    }
+
+    private fun fillShelf(notices: List<Live.Notice>) {
+        source.text = str(R.string.shelf_title)
+        count.text = if (notices.isEmpty()) "" else "${notices.size}"
+        count.contentDescription = null
+        if (notices == listed) return   // 음악·충전 값만 바뀌었다. 누르고 있는 줄을 없애지 않는다
+        listed = notices
+        rows.removeAllViews()
+        if (notices.isEmpty()) rows.addView(context.text(str(R.string.shelf_empty), 15f, INK2).apply { gravity = Gravity.CENTER; minHeight = dp(72) }, LinearLayout.LayoutParams(-1, -2))
+        for (n in notices) rows.addView(row(n), LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun row(n: Live.Notice) = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(64)
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        background = ripple(Color.TRANSPARENT, 14)
+        addView(ImageView(context).apply {
+            if (n.icon != null) setImageDrawable(n.icon.constantState?.newDrawable(resources) ?: n.icon) else { setImageResource(R.drawable.ic_notice); imageTintList = ColorStateList.valueOf(INK) }
+            clipToOutline = true; outlineProvider = round(9)
+        }, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(12) })
+        val what = n.title.ifEmpty { str(R.string.bar_new_notice) }
+        val more = n.text.ifEmpty { if (n.title.isEmpty()) str(R.string.bar_hidden_text) else "" }
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(context.text("${n.appName} · ${ago(n.postedAt)}", 12f, INK2).line())
+            addView(context.text(what, 15f, INK, true).line())
+            if (more.isNotEmpty()) addView(context.text(more, 13f, INK2).line())
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        accessibilityClassName("android.widget.Button")
+        contentDescription = listOf(n.appName, ago(n.postedAt), what, more).filter { it.isNotEmpty() }.joinToString(", ")
+        setOnClickListener { Hub.actions?.open(n); collapse() }
+    }
+
+    private fun TextView.line() = apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+
+    private fun ago(at: Long): String = ((System.currentTimeMillis() - at) / 60_000).toInt().let {
+        when { it < 1 -> str(R.string.ago_now); it < 60 -> str(R.string.ago_minutes, it); it < 1440 -> str(R.string.ago_hours, it / 60); else -> str(R.string.ago_days, it / 1440) }
+    }
+
+    private fun icon(bitmap: Bitmap?, fallback: Int, tint: Int = Color.WHITE) {
+        if (bitmap != null) {
+            pillIcon.imageTintList = null; art.imageTintList = null
+            pillIcon.setImageBitmap(bitmap); art.setImageBitmap(bitmap)
+            art.background = null; art.setPadding(0, 0, 0, 0); art.scaleType = ImageView.ScaleType.CENTER_CROP
+            return
+        }
+        art.scaleType = ImageView.ScaleType.FIT_CENTER
+        for (v in listOf(pillIcon, art)) { v.setImageResource(fallback); v.imageTintList = ColorStateList.valueOf(tint) }
+        art.background = GradientDrawable().apply { setColor(0xFF22262D.toInt()); cornerRadius = dp(12).toFloat() }
+        dp(13).let { art.setPadding(it, it, it, it) }
+    }
+
+    /** 1초마다: 남은 시간, 노래 진행. 보일 때만 돈다. */
+    private val clockTick: Runnable = object : Runnable {
+        override fun run() {
+            removeCallbacks(this)
+            val now = SystemClock.elapsedRealtime()
+            val wait = when (val x = current) {
+                is Live.Timer -> {
+                    val left = x.left(now)
+                    if (x.ringing) say(str(R.string.bar_timer_done), str(R.string.bar_timer_done_title))
+                    else clock(left + 999).let { say(it, it) }          // 0:01 이 끝나야 0:00
+                    progress.progress = if (x.totalMs > 0) (left * 1000 / x.totalMs).toInt() else 0
+                    if (left == 0L || x.pausedLeft != null) return
+                    left % 1000 + 5
+                }
+                is Live.Recording -> {
+                    val on = (now - x.startedAt).coerceAtLeast(0)
+                    clock(on).let { say(it, it) }
+                    1000 - on % 1000 + 5
+                }
+                is Live.Music -> {
+                    val at = (x.positionMs + if (x.playing) now - x.updatedAt else 0).coerceIn(0, max(0, x.durationMs))
+                    progress.progress = if (x.durationMs > 0) (at * 1000 / x.durationMs).toInt() else 0
+                    passed.text = clock(at); total.text = clock(x.durationMs)
+                    if (!x.playing || !expanded) return
+                    1000 - at % 1000 + 5
+                }
+                else -> return
+            }
+            if (isShown && isAttachedToWindow) postDelayed(this, wait)
+        }
+    }
+
+    private fun say(pill: String, full: String) {
+        if (pillText.text.toString() == pill && title.text.toString() == full) return
+        val wider = pillText.text.length != pill.length
+        pillText.text = pill; title.text = full
+        if (wider && window.width() > 0) arrange()
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isVisible) clockTick.run() else removeCallbacks(clockTick)
+    }
+
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); removeCallbacks(clockTick); anim?.cancel() }
+
+    // ── 펼치기·접기 ────────────────────────────────────────
+
+    fun expand() {
+        if (expanded || current == null || !isShown) return   // 숨은 사이 늦게 온 누름은 버린다
+        expanded = true
+        bind(current)
+        slide(1f)
+    }
+
+    fun collapse(now: Boolean = false) {
+        if (!expanded) return
+        expanded = false
+        slide(0f, now)
+    }
+
+    private fun slide(to: Float, now: Boolean = false) {
+        anim?.cancel()
+        val done = {
+            open = to
+            if (to == 0f) { card.translationX = 0f; card.translationY = 0f; shelf = null; show(items); if (!showing) onWindow(Rect()) } else reveal()
+        }
+        if (now || !ValueAnimator.areAnimatorsEnabled() || !isShown) return done()
+        anim = ValueAnimator.ofFloat(open, to).apply {
+            duration = if (to == 1f) 280 else 200
+            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+            addUpdateListener { if (anim === it) { open = it.animatedValue as Float; if (it.animatedFraction < 1f) reveal() else { anim = null; done() } } }
+            start()
+        }
+    }
+
+    private fun reveal() {
+        val pill = if (away || current == null) 0f else (1 - open * 2.5f).coerceIn(0f, 1f)
+        val full = if (away) 1f else ((open - 0.3f) / 0.7f).coerceIn(0f, 1f)   // 딴 자리에 뜨는 카드는 draw 가 통째로 흐린다
+        pillIcon.alpha = pill; pillText.alpha = pill; beat.alpha = pill
+        card.alpha = full; source.alpha = full; count.alpha = full
+        card.visibility = if (expanded || open > 0f) VISIBLE else INVISIBLE
+        source.visibility = card.visibility; count.visibility = card.visibility
+        for (v in listOf(pillIcon, pillText, beat, source)) v.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        invalidate()
+    }
+
+    /** 바탕을 알약↔카드 사이 모양으로 그리고, 내용은 그 안에서만 보이게 한다. 딴 자리에 뜨는 카드는 제자리에서 나타난다 */
+    override fun draw(c: Canvas) {
+        if (!showing) return
+        val k = if (away) 1f else open
+        fun mix(a: Float, b: Float) = a + (b - a) * k
+        box.set(mix(pillBox.left, cardBox.left), mix(pillBox.top, cardBox.top), mix(pillBox.right, cardBox.right), mix(pillBox.bottom, cardBox.bottom))
+        box.offset(-window.left.toFloat(), -window.top.toFloat())
+        val r = mix(if (shape == BarShape.BOX) dp(12).toFloat() else pillBox.height() / 2, dp(if (shape == BarShape.BOX) 18 else 28).toFloat())
+        val solid = if (shape == BarShape.BARE) k else 1f
+        val kept = c.save()
+        if (away && open < 1f) {
+            c.saveLayerAlpha(box, (open * 255).toInt())
+            (0.95f + 0.05f * open).let { c.scale(it, it, box.centerX(), if (spot == CardPlace.BOTTOM) box.bottom else box.top) }
+        }
+        if (solid < 1f && current != null) {
+            // 바탕이 없어도 어떤 화면 위에서든 읽히게, 아이콘과 글 뒤에만 번지는 그늘을 깐다
+            shade.color = if (Color.luminance(bareInk) > 0.18f) Color.BLACK else Color.WHITE
+            shade.alpha = (180 * (1 - solid)).toInt()
+            val y = pillBox.centerY() - window.top
+            for (v in listOf(pillIcon, pillText)) {
+                val at = v.layoutParams as LayoutParams
+                val end = if (v === pillText && beat.layoutParams.width > 0) dp(23) else 0
+                c.drawRoundRect((at.leftMargin - dp(3)).toFloat(), y - dp(10), (at.leftMargin + at.width + end + dp(3)).toFloat(), y + dp(10), dp(8).toFloat(), dp(8).toFloat(), shade)
+            }
+        }
+        fill.style = Paint.Style.FILL; fill.color = Color.argb((255 * solid).toInt(), 0, 0, 0)
+        c.drawRoundRect(box, r, r, fill)
+        c.save()
+        clip.rewind(); clip.addRoundRect(box, r, r, Path.Direction.CW)
+        c.clipPath(clip)
+        super.draw(c)
+        c.restore()
+        // 검은 화면 위에서도 가장자리가 보이게
+        fill.style = Paint.Style.STROKE; fill.strokeWidth = resources.displayMetrics.density; fill.color = Color.argb((0x33 * solid).toInt(), 255, 255, 255)
+        box.inset(fill.strokeWidth / 2, fill.strokeWidth / 2)
+        c.drawRoundRect(box, r, r, fill)
+        c.restoreToCount(kept)
+    }
+
+    // ── 손짓 ──────────────────────────────────────────────
+
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var drag = 0        // 0 아직, 1 옆, 2 위
+    private var speed: VelocityTracker? = null
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        if (!expanded) return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; drag = 0; speed?.recycle(); speed = VelocityTracker.obtain().apply { addMovement(e) } }
+            MotionEvent.ACTION_MOVE -> return startDrag(e)
+        }
+        return false
+    }
+
+    /** 카드를 치우는 쪽: 위로. 화면 아래쪽 카드는 아래로 */
+    private val out get() = if (spot == CardPlace.BOTTOM) 1 else -1
+
+    private fun startDrag(e: MotionEvent): Boolean {
+        if (shelf != null && (list.canScrollVertically(1) || list.canScrollVertically(-1))) return false   // 긴 목록은 넘겨 보기가 먼저다
+        val dx = e.rawX - downX
+        val dy = e.rawY - downY
+        if (drag == 0) drag = when {
+            abs(dx) > slop && abs(dx) > abs(dy) && shelf == null -> 1
+            dy * out > slop && abs(dy) > abs(dx) -> 2
+            else -> 0
+        }
+        return drag != 0
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+            if (expanded) { outsideAt = SystemClock.uptimeMillis(); collapse() }
+            return true
+        }
+        if (!expanded) return super.onTouchEvent(e)
+        speed?.addMovement(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> if (startDrag(e)) {
+                if (drag == 1) { card.translationX = (e.rawX - downX) * if (items.size > 1) 1f else 0.25f; card.alpha = 1 - abs(card.translationX) / card.width.coerceAtLeast(1) }
+                else card.translationY = out * max(0f, (e.rawY - downY) * out)
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (drag != 0) {
+                speed?.computeCurrentVelocity(1000)
+                val vx = speed?.xVelocity ?: 0f
+                val vy = speed?.yVelocity ?: 0f
+                val dx = e.rawX - downX
+                val dy = e.rawY - downY
+                val was = drag
+                drag = 0
+                val go = e.actionMasked == MotionEvent.ACTION_UP
+                when {
+                    go && was == 1 && items.size > 1 && (abs(dx) > dp(72) || abs(vx) > dp(500)) -> step(if (dx < 0) 1 else -1)
+                    go && was == 2 && (dy * out > dp(48) || vy * out > dp(500)) -> dismiss()
+                    else -> card.animate().translationX(0f).translationY(0f).alpha(1f).setDuration(160).start()
+                }
+                return true
+            }
+        }
+        return super.onTouchEvent(e)
+    }
+
+    /** 밀어 치우기. 바에서만 치운다(타이머는 계속 돈다. 울리는 중이면 멈춘다). */
+    private fun dismiss() {
+        val item = current
+        if (shelf != null || item == null) return collapse()
+        if (ringing) Hub.actions?.silenceTimer()
+        items = items.filter { it.id != item.id }
+        collapse()
+        Hub.actions?.dismiss(item)
+    }
+
+    private fun step(by: Int) {
+        if (items.isEmpty()) return
+        val at = items.indexOfFirst { it.id == current?.id }
+        bind(items[Math.floorMod(if (at < 0) 0 else at + by, items.size)])
+        card.translationX = by * dp(40).toFloat(); card.alpha = 0f
+        card.animate().translationX(0f).alpha(1f).setDuration(180).start()
+    }
+
+    // ── 도우미 ─────────────────────────────────────────────
+
+    private fun round(r: Int) = object : ViewOutlineProvider() {
+        override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, v.dp(r).toFloat())
+    }
+
+    private fun ripple(color: Int, r: Int) = RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), GradientDrawable().apply { setColor(color); cornerRadius = dp(r).toFloat() },
+        GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(r).toFloat() })
+
+    private fun button(icon: Int, label: Int, size: Int, filled: Boolean, click: () -> Unit) = ImageButton(context).apply {
+        setImageResource(icon)
+        contentDescription = context.getString(label)
+        imageTintList = ColorStateList.valueOf(if (filled) Color.BLACK else INK)
+        background = ripple(if (filled) INK else Color.TRANSPARENT, size / 2)
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+        setOnClickListener { click() }
+    }
+
+    private fun action(label: Int, main: Boolean, click: () -> Unit) = context.text(context.getString(label), 15f, if (main) Color.BLACK else INK, true).apply {
+        gravity = Gravity.CENTER
+        maxLines = 1
+        setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)   // 글자를 크게 쓰는 폰에서도 세 단추가 한 줄에
+        setPadding(dp(6), 0, dp(6), 0)
+        background = ripple(if (main) INK else FIELD, 24)
+        accessibilityClassName("android.widget.Button")
+        setOnClickListener { click() }
+    }
+
+    private companion object {
+        const val INK = 0xFFF1F3F6.toInt()
+        const val INK2 = 0xFFB4BAC4.toInt()
+        const val FIELD = 0xFF2A2E35.toInt()
+        const val ALERT = 0xFFFFC46B.toInt()
+    }
+}
+
+/** TalkBack 이 글자 뷰를 단추로 읽게 */
+fun View.accessibilityClassName(name: String) {
+    accessibilityDelegate = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info); info.className = name
+        }
+    }
+}
