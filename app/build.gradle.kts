@@ -17,8 +17,8 @@ android {
         applicationId = "app.punchring"
         minSdk = 33
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.2.0"
+        versionCode = 5
+        versionName = "0.3.0"
     }
     signingConfigs {
         create("sideload") {  // 직접 설치용 키. 레포 밖(~/keys)에 둔다
@@ -35,7 +35,11 @@ android {
     testOptions { unitTests { isIncludeAndroidResources = true; all { it.maxHeapSize = "1g" } } }   // 그림 시험이 기본 512MB 를 넘는다
 }
 
-dependencies {  // 앱에는 라이브러리를 넣지 않는다(안드로이드 기본 API 만). 아래는 시험용
+dependencies {
+    // 앱에는 라이브러리를 넣지 않는다(안드로이드 기본 API 만). 컴퓨터 없이 권한을 받는 Shizuku(MIT)만 예외다: core/ShizukuGate
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+    // 아래는 시험용
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }

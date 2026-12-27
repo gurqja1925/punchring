@@ -56,6 +56,13 @@
     <string name="side_free_space">Storage space left</string>
     <string name="side_memory">RAM used</string>
     <string name="side_empty">Empty</string>
+    <!-- 링을 놓는 곳과 링 가운데 -->
+    <string name="mount_camera">Camera</string>
+    <string name="mount_bar_start">Top left</string>
+    <string name="mount_bar_end">Top right</string>
+    <string name="inside_none">Nothing</string>
+    <string name="inside_battery">Battery</string>
+    <string name="inside_link">Internet</string>
     <!-- 링 옆 바 -->
     <string name="bar_shape_pill">Pill</string>
     <string name="bar_shape_box">Rounded box</string>
@@ -119,6 +126,7 @@
     <string name="bar_step">Next item</string>
     <string name="bar_say">%1$s, %2$s. Tap to open</string>
     <!-- 쌓인 알림 카드 -->
+    <string name="facts_title">This phone</string>
     <string name="shelf_title">Notifications</string>
     <string name="shelf_empty">No notifications</string>
     <string name="ago_now">Now</string>

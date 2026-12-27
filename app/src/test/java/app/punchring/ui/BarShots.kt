@@ -36,13 +36,11 @@ class FakeService : AccessibilityService() {
 @org.robolectric.annotation.Implements(android.text.TextUtils::class)
 class RealTextUtils
 
-/** 창 세 개를 실제로 붙여 화면 좌표대로 겹쳐 찍는다 */
-@RunWith(RobolectricTestRunner::class)
-@Config(qualifiers = "ko-rKR-w360dp-h760dp-420dpi", shadows = [RealTextUtils::class])
-class BarShots {
-    private val service: FakeService = Robolectric.setupService(FakeService::class.java)
-    private val overlay = RingOverlay(service)
-    private val calls = ArrayList<String>()
+/** 창 세 개를 실제로 붙여 화면 좌표대로 겹쳐 찍는 틀 */
+abstract class Rig {
+    protected val service: FakeService = Robolectric.setupService(FakeService::class.java)
+    protected val overlay = RingOverlay(service)
+    protected val calls = ArrayList<String>()
 
     init {
         Hub.actions = object : LiveActions {
@@ -65,13 +63,19 @@ class BarShots {
         Prefs(service).antiBurn = false     // 그림이 찍을 때마다 1px 씩 달라지지 않게
     }
 
+    /** 카메라가 링과 따로 있을 때(상단바에 놓았을 때)의 자리 */
+    protected var lens: android.graphics.RectF? = null
+
     @After fun end() { overlay.release(); Hub.setLive(emptyList()) }
 
-    private fun windows(): List<View> = org.robolectric.shadow.api.Shadow.extract<ShadowWindowManagerImpl>(service.getSystemService(Context.WINDOW_SERVICE)).views
+    protected fun windows(): List<View> = org.robolectric.shadow.api.Shadow.extract<ShadowWindowManagerImpl>(service.getSystemService(Context.WINDOW_SERVICE)).views
 
-    private fun idle(ms: Long = 0) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+    protected fun idle(ms: Long = 0) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
-    private fun shoot(name: String, heightDp: Int = 300, light: Boolean = true) {
+    protected fun shoot(name: String, heightDp: Int = 300, light: Boolean = true) = save(snap(heightDp, light), name)
+
+    /** 화면 위쪽 [heightDp] 만큼 */
+    protected fun snap(heightDp: Int, light: Boolean): Bitmap {
         idle()
         val d = service.resources.displayMetrics
         val b = Bitmap.createBitmap(d.widthPixels, (heightDp * d.density).toInt(), Bitmap.Config.ARGB_8888)
@@ -87,27 +91,41 @@ class BarShots {
             v.draw(c); c.restore()
         }
         // 렌즈
+        lens?.let { c.drawOval(it, Paint(Paint.ANTI_ALIAS_FLAG)); return b }
         val ring = windows().last().layoutParams as WindowManager.LayoutParams
         c.drawCircle(ring.x + ring.width / 2f, ring.y + ring.height / 2f, 10 * d.density, Paint(Paint.ANTI_ALIAS_FLAG))
-        save(b, name)
+        return b
     }
 
-    private fun art(): Bitmap {
+    protected fun art(): Bitmap {
         val b = Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888)
         Canvas(b).drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, 300f, 300f, 0xFFFFB35C.toInt(), 0xFF7A3FF2.toInt(), Shader.TileMode.CLAMP) })
         return b
     }
 
-    private val now get() = SystemClock.elapsedRealtime()
-    private fun music(playing: Boolean = true) = Live.Music("music", "m", "밤편지", "아이유", art(), playing, 83_000, 254_000, now)
-    private fun notice(text: String = "내일 저녁 7시에 만나는 거 맞지? 장소는 역 앞 카페로 할게. 늦으면 미리 말해 줘!") =
+    protected val now get() = SystemClock.elapsedRealtime()
+    protected fun music(playing: Boolean = true) = Live.Music("music", "m", "밤편지", "아이유", art(), playing, 83_000, 254_000, now)
+    protected fun notice(text: String = "내일 저녁 7시에 만나는 거 맞지? 장소는 역 앞 카페로 할게. 늦으면 미리 말해 줘!") =
         Live.Notice("n1", "talk", "메신저", service.getDrawable(app.punchring.R.mipmap.ic_launcher), "민지", text, System.currentTimeMillis())
 
-    private val bar get() = windows()[1] as BarView
-    private val ring get() = windows()[2] as RingView
+    /** 그 자리(left·right·below)에 실제로 그려지는 글 */
+    protected fun seen(row: String, side: View = windows()[0]): List<String> = org.robolectric.util.ReflectionHelpers.getField<List<Any>>(org.robolectric.util.ReflectionHelpers.getField<Any>(side, row), "pieces")
+        .map { p -> org.robolectric.util.ReflectionHelpers.getField<String>(p, "text").ifEmpty { "*" } }
 
+    protected val bar get() = windows()[1] as BarView
+    protected val ring get() = windows()[2] as RingView
+
+    protected fun touch(action: Int, x: Float, y: Float, v: View = bar) {
+        val e = android.view.MotionEvent.obtain(0, SystemClock.uptimeMillis(), action, x, y, 0)
+        v.dispatchTouchEvent(e); e.recycle(); idle(16)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "ko-rKR-w360dp-h760dp-420dpi", shadows = [RealTextUtils::class])
+class BarShots : Rig() {
     @Test fun side() {
-        Prefs(service).apply { left = SideItem.CLOCK; right = SideItem.BATTERY }
+        Prefs(service).apply { leftItems = listOf(SideItem.CLOCK); rightItems = listOf(SideItem.BATTERY) }
         overlay.show(); shoot("bar-0-side-light", 80); shoot("bar-0-side-dark", 80, light = false)
         Prefs(service).textColor = Color.BLACK
         shoot("bar-0-side-black-text", 80, light = false)
@@ -206,10 +224,6 @@ class BarShots {
         assertEquals(listOf("toggle"), calls)
     }
 
-    private fun touch(action: Int, x: Float, y: Float, v: View = bar) {
-        val e = android.view.MotionEvent.obtain(0, SystemClock.uptimeMillis(), action, x, y, 0)
-        v.dispatchTouchEvent(e); e.recycle(); idle(16)
-    }
     private fun swipe(dx: Float, dy: Float) {
         touch(0, 400f, 300f)
         for (i in 1..6) touch(2, 400f + dx * i / 6, 300f + dy * i / 6)
@@ -442,12 +456,12 @@ class BarShots {
         Prefs(service).apply { dayDate = today + 12; dayName = "제주도 가족 여행"; myText = "오늘도\n 천천히, 그러나 끝까지 가 보자" }
         overlay.show()
         val pairs = listOf(SideItem.FULL_DATE to SideItem.NOTICE_COUNT, SideItem.TIMER_LEFT to SideItem.CONNECTION_ICON, SideItem.CARRIER to SideItem.VPN, SideItem.STATUS_ICONS to SideItem.DAYS_LEFT, SideItem.MY_TEXT to SideItem.MY_TEXT)
-        for ((i, x) in pairs.withIndex()) { Prefs(service).apply { left = x.first; right = x.second }; shoot("side-1-$i", 60, light = i % 2 == 0) }
-        Prefs(service).apply { left = SideItem.CLOCK; right = SideItem.STATUS_ICONS }
+        for ((i, x) in pairs.withIndex()) { Prefs(service).apply { leftItems = listOf(x.first); rightItems = listOf(x.second) }; shoot("side-1-$i", 60, light = i % 2 == 0) }
+        Prefs(service).apply { leftItems = listOf(SideItem.CLOCK); rightItems = listOf(SideItem.STATUS_ICONS) }
         for ((size, weight) in listOf(10 to 400, 18 to 800, 24 to 900)) { Prefs(service).apply { textSize = size; textWeight = weight }; shoot("side-2-size$size", 60) }
         Hub.update { it.copy(link = Link.MOBILE, signal = 2) }
-        Prefs(service).apply { left = SideItem.CONNECTION_ICON; right = SideItem.DAYS_LEFT; textSize = 13; textWeight = 600; dayDate = today; setFit("cover", Fit(-330, 20, 6, 9)) }; shoot("side-3-edge", 60)
-        Prefs(service).apply { left = SideItem.MY_TEXT; right = SideItem.MY_TEXT; setFit("cover", Fit(330, 20, 6, 9)) }; shoot("side-3-edge-right", 60)
+        Prefs(service).apply { leftItems = listOf(SideItem.CONNECTION_ICON); rightItems = listOf(SideItem.DAYS_LEFT); textSize = 13; textWeight = 600; dayDate = today; setFit("cover", Fit(-330, 20, 6, 9)) }; shoot("side-3-edge", 60)
+        Prefs(service).apply { leftItems = listOf(SideItem.MY_TEXT); rightItems = listOf(SideItem.MY_TEXT); setFit("cover", Fit(330, 20, 6, 9)) }; shoot("side-3-edge-right", 60)
         fun label(item: SideItem, c: Context = service) = sideLabel(c, item, Hub.state, Prefs(service))
         assertEquals("D-day 제주도 가족 여행", label(SideItem.DAYS_LEFT).text)
         Prefs(service).dayDate = today - 3; assertEquals("D+3 제주도 가족 여행", label(SideItem.DAYS_LEFT).text)
@@ -459,10 +473,12 @@ class BarShots {
 
     /** 타이머 남은 시간은 옆 글자에서도 1초마다 준다. 숨으면 쉰다 */
     @Test fun sideTimerTicks() {
-        Prefs(service).left = SideItem.TIMER_LEFT
         Hub.update { it.copy(timer = Live.Timer(endsAt = now + 100_000, totalMs = 100_000)) }
         overlay.show(); idle()
-        fun text() = org.robolectric.util.ReflectionHelpers.getField<SideLabel>(windows()[0], "left").text
+        Prefs(service).belowItems = listOf(SideItem.WEEKDAY, SideItem.TIMER_LEFT); idle()
+        seen("below").last().let { was -> idle(5_000); assertNotEquals("아래 자리에서도", was, seen("below").last()) }
+        Prefs(service).belowItems = emptyList(); Prefs(service).leftItems = listOf(SideItem.TIMER_LEFT); idle()
+        fun text() = seen("left").single()
         val a = text(); idle(5_000)
         assertNotEquals(a, text())
         overlay.setHidden(true); idle(); val b = text(); idle(5_000); assertEquals(b, text())

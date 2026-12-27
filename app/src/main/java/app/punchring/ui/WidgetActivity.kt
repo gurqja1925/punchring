@@ -126,14 +126,14 @@ class WidgetActivity : SettingsParts() {
         }
         heading(R.string.widget_text)
         group {
-            slider(R.string.widget_size, 50..125, R.string.widget_smaller, R.string.widget_bigger, { p.size }, { p.size = it }) { "$it%" }
+            slider(R.string.widget_size, { 50..125 }, R.string.widget_smaller, R.string.widget_bigger, { p.size }, { p.size = it }) { "$it%" }
             segments(WEIGHTS, { if (p.weight >= 0) p.weight else widget.weight(p) }) { p.weight = it }
             color(R.string.widget_ink_auto, R.string.widget_ink_auto_why, { p.ink }, { p.ink = it }) { it.ink }
         }
         heading(R.string.widget_paper)
         group {
             color(R.string.widget_paper_auto, R.string.widget_paper_auto_why, { p.paper }, { p.paper = it }) { it.paper }
-            slider(R.string.widget_density, 0..100, R.string.widget_lighter, R.string.widget_denser, { p.density }, { p.density = it }) { "$it%" }
+            slider(R.string.widget_density, { 0..100 }, R.string.widget_lighter, R.string.widget_denser, { p.density }, { p.density = it }) { "$it%" }
             space()
         }
         group(top = 26) {

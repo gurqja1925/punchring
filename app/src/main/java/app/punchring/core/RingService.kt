@@ -8,9 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -32,6 +34,9 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
     private var backdrop: Backdrop? = null
     private var front: String? = null            // 앞에 뜬 앱
     private var fresh = false                    // front 를 화면이 꺼진 뒤에 새로 들었나. 아니면 잠겼을 때 잠금 화면 뒤에 있는 앱이다
+    private var top: String? = null              // front 의 맨 위 화면(액티비티)
+    private var recents = false                  // 최근 앱 화면이 앞에 뜬 앱을 가렸나
+    private val kinds = HashMap<String, HideRules.Kind>()   // 앱마다 한 번만 묻는다. 앱을 업데이트하면 바뀔 수 있어 화면이 꺼질 때 비운다
     private val saved get() = getSharedPreferences("front", MODE_PRIVATE)
     private var shape: List<Any?> = emptyList()
 
@@ -78,6 +83,7 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
         monitor = null
         backdrop?.stop()
         backdrop = null
+        ScrollService.stop()
         LiveCenter.stop()
         shown.release()
     }
@@ -95,12 +101,31 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
             // 펼친 화면은 바로 들어도 가로가 더 길 수 있다(폴드8 안쪽)
             landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && !main,
             hideFinance = prefs.hideFinance, hideLandscape = prefs.hideLandscape, hiddenApps = prefs.hiddenApps,
+            kind = if (seen != null && (prefs.hideGames || prefs.hideVideos)) kindOf(seen) else HideRules.Kind.OTHER,
+            hideGames = prefs.hideGames, hideVideos = prefs.hideVideos,
         )
         shown.setHidden(hide)
-        if (hide) monitor?.stop() else monitor?.start()
+        if (hide) { monitor?.stop(); ScrollService.stop() } else monitor?.start()
         // 금융 앱은 숨기지 않기로 했어도 찍지 않는다
         if (!hide && prefs.matchBackdrop && !HideRules.isFinance(seen.orEmpty())) backdrop?.soon()
         else { backdrop?.stop(); if (!hide) Hub.update { it.copy(backdrop = 0) } }
+    }
+
+    private fun kindOf(pkg: String) = kinds.getOrPut(pkg) {
+        runCatching { packageManager.getApplicationInfo(pkg, 0) }.getOrNull()
+            .let { HideRules.kind(pkg, it?.category ?: ApplicationInfo.CATEGORY_UNDEFINED, it?.flags ?: 0) }
+    }
+
+    /**
+     * 짧게 누르기의 감아올리기. 도는 중이면 멈춘다. 홈·잠금 화면·최근 앱에서는 안 한다.
+     * 대신 쓸어내리는 것이 일을 낼 수 있는 곳도 뺀다: 금융 앱과 게임(숨기기를 껐더라도), 전화가 오거나 통화하는 동안.
+     */
+    fun toStart() {
+        val app = front
+        val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val calling = getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL
+        if (app == null || locked || recents || calling || app == homeApp() || HideRules.isFinance(app) || kindOf(app) == HideRules.Kind.GAME) ScrollService.stop()
+        else ScrollService.toggle(app)
     }
 
     /** 여기서 난 예외로 앱이 죽으면 시스템이 서비스를 꺼서 링이 사라진다. */
@@ -110,8 +135,22 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         val window = event.className?.toString() ?: return
+        if (event.contentChangeTypes and CLOSING != 0) return
+        if (pkg == SYSTEM_UI) {
+            // 알림창은 이름 없는 틀로 온다(소리 막대 같은 것은 제 이름으로 온다). 위에 잠깐 뜨는 알림도 이렇게 와서, 여기서 멈추기만 하고 열렸다고 적어 두지는 않는다
+            if (window == "android.widget.FrameLayout") ScrollService.stop()
+            return
+        }
         // 최근 앱 화면은 지나가는 자리다. 앱을 고르거나 홈으로 나가면 그 창이 다시 온다
-        if (pkg == front && fresh || pkg == SYSTEM_UI || "quickstep" in window || !isActivity(pkg, window)) return
+        if ("quickstep" in window) { recents = true; ScrollService.stop(); return }
+        val same = pkg == front && fresh
+        if (same) recents = false
+        if (same && window == top) return        // 보던 화면이 다시 앞에 나왔다. 알림창이 닫혔을 때도 온다
+        ScrollService.stop()                     // 대화 상자나 다른 화면이 떴다
+        if (!isActivity(pkg, window)) return
+        recents = false
+        top = window
+        if (same) return
         front = pkg
         fresh = true
         // 앱 사이를 쓸어 넘길 때 홈 앱을 스쳐 가므로 잠깐 머물러야 홈으로 친다
@@ -142,7 +181,7 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
                     handler.postDelayed(chargeStart, CHARGE_WAIT_MS)
                 }
                 Intent.ACTION_POWER_DISCONNECTED -> { handler.removeCallbacks(chargeStart); LiveCenter.unplugged() }
-                Intent.ACTION_SCREEN_OFF -> { fresh = false; refresh(); LiveCenter.noticesGone() }   // 읽던 알림이 잠금 화면에 남지 않게
+                Intent.ACTION_SCREEN_OFF -> { fresh = false; recents = false; kinds.clear(); refresh(); LiveCenter.noticesGone() }   // 읽던 알림이 잠금 화면에 남지 않게
                 else -> { refresh(); LiveCenter.publish() }
             }
         }
@@ -160,6 +199,7 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        ScrollService.stop()
         overlay?.relayout()
         refresh()
     }
@@ -172,6 +212,7 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
             val now = screenShape()
             if (id != Display.DEFAULT_DISPLAY || now == shape) return
             shape = now
+            ScrollService.stop()
             overlay?.relayout()
             refresh()
         }
@@ -188,5 +229,7 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
         const val SYSTEM_UI = "com.android.systemui"
         const val CHARGE_WAIT_MS = 1_500L
         const val HOME_WAIT_MS = 500L
+        /** 창 안의 한 구역이 닫히거나 제목만 바뀌었다는 표시. 새로 뜬 것이 아니다 */
+        const val CLOSING = AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_DISAPPEARED or AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_TITLE
     }
 }

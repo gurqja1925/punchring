@@ -36,7 +36,10 @@ import android.widget.Switch
 import android.widget.Toast
 import app.punchring.R
 import app.punchring.core.CutoutLocator
+import app.punchring.core.RingService
+import app.punchring.core.ScrollService
 import app.punchring.core.SettingsFile
+import app.punchring.core.ShizukuGate
 import app.punchring.core.StatusIcons
 import app.punchring.core.TimerCenter
 import app.punchring.core.batteryUnlimited
@@ -44,14 +47,17 @@ import app.punchring.model.BarShape
 import app.punchring.model.CardPlace
 import app.punchring.model.Fit
 import app.punchring.model.Hub
+import app.punchring.model.Inside
 import app.punchring.model.Live
 import app.punchring.model.LongPress
+import app.punchring.model.Mount
 import app.punchring.model.PRESETS
 import app.punchring.model.Prefs
 import app.punchring.model.Preset
 import app.punchring.model.RingState
 import app.punchring.model.RingStyle
 import app.punchring.model.SideItem
+import app.punchring.model.Tap
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -71,16 +77,18 @@ enum class Page(val title: Int, val sub: Int) {
  * 폰은 한 줄로, 펼친 폴드는 두 줄로 놓는다.
  */
 class MainActivity : SettingsParts() {
-    /** 홈 탭을 보고 있으면 홈용 값, 아니면 앱용 값. 홈과 앱을 따로 안 쓰면 둘이 같다 */
-    private val prefs get() = if (homeTab) atHome else inApps
-    private lateinit var atHome: Prefs
-    private lateinit var inApps: Prefs
+    /** 탭에서 고른 갈래의 값. 홈과 앱, 가로와 세로 가운데 따로 안 쓰는 쪽은 어느 탭이든 같은 값이다 */
+    private val prefs get() = places[(if (homeTab) 1 else 0) + (if (tallTab) 2 else 0)]
+    private val places by lazy { List(4) { Prefs(this, home = it % 2 == 1, tall = it >= 2) } }
     private var stage: StageView? = null
+    /** 미리보기에 따라 달라지는 줄들 */
+    private val onStage = ArrayList<(StageView) -> Unit>()
     private var colorTab = 0
     private var timer: Live.Timer? = null
     private val wide get() = resources.configuration.screenWidthDp >= 600
 
     private val onPrefs = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> refresh() }
+    private val onShizuku: () -> Unit = { refresh() }
     private val hub = object : Hub.Listener {
         override fun onState(state: RingState) { if (state.timer != timer) { timer = state.timer; refresh() } else showStage() }
     }
@@ -95,9 +103,11 @@ class MainActivity : SettingsParts() {
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
-        atHome = Prefs(this, true); inApps = Prefs(this)
         colorTab = saved?.getInt("color") ?: 0
         val page = Page.entries.firstOrNull { it.name == intent.getStringExtra(PAGE) }
+        // 앱을 새로 열거나 폰을 돌리거나 접으면 지금 든 방향부터 고친다
+        val tall = Prefs.tallNow(this)
+        if (page == null && saved == null || !onMain || tall != heldTall) { heldTall = tall; tallTab = tall }
         if (page != null) title = getString(page.title)
         val root = LinearLayout(this).apply { setBackgroundColor(getColor(R.color.bg)) }
         val (first, second) = halves(page)
@@ -120,31 +130,33 @@ class MainActivity : SettingsParts() {
 
     /** 화면마다 앞쪽과 뒤쪽. 넓으면 왼쪽·오른쪽 줄, 좁으면 위에서 아래로 */
     private fun halves(page: Page?): Pair<LinearLayout.() -> Unit, LinearLayout.() -> Unit> = when (page) {
-        null -> Pair({ setup(); stage(); presets(); styles() }, { menu() })
-        Page.PLACE -> Pair({ stage(); placeNote() }, { place() })
+        null -> Pair({ setup(); stage(); presets(); styles(); splits() }, { menu() })
+        Page.PLACE -> Pair({ stage(); mount() }, { place() })
         Page.COLOR -> Pair({ stage(); color() }, { appColors(); backdrop() })
-        Page.SIDES -> Pair({ stage(); sides() }, { letters() })
+        Page.SIDES -> Pair({ stage(); slot(R.string.set_left, Prefs::leftItems, Mount.BAR_START); slot(R.string.set_right, Prefs::rightItems, Mount.BAR_END) }, { slot(R.string.set_below, Prefs::belowItems, null); letters() })
         Page.TELL -> Pair({ bar() }, { signals() })
-        Page.PRESS -> Pair({ press() }, { timer() })
+        Page.PRESS -> Pair({ tap(); press() }, { timer() })
         Page.HIDE -> Pair({ hide() }, { protect() })
-        Page.ICONS -> if (StatusIcons.allowed(this)) Pair({ icons() }, { iconsUndo() }) else Pair({ quickStar() }, { iconsLocked() })
+        Page.ICONS -> if (StatusIcons.allowed(this)) Pair({ icons() }, { iconsUndo() }) else Pair({ shizuku(); quickStar() }, { computer() })
         Page.WIDGETS -> Pair({ widgets() }, { widgetTips() })
         Page.APP -> Pair({ language(); files() }, { battery() })
-        Page.HELP -> Pair({ helpRead(); helpTouch() }, { helpFix() })
+        Page.HELP -> Pair({ helpRead(); helpTouch() }, { helpLook(); helpFix() })
     }
 
     override fun onStart() {
         super.onStart()
-        inApps.sp.registerOnSharedPreferenceChangeListener(onPrefs)
+        prefs.sp.registerOnSharedPreferenceChangeListener(onPrefs)
         Hub.add(hub)
+        ShizukuGate.onChange = onShizuku
     }
 
-    override fun onResume() { super.onResume(); refresh() }   // 시스템 설정에서 돌아왔을 때 켜짐 표시를 맞춘다
+    override fun onResume() { super.onResume(); refresh() }   // 시스템 설정이나 Shizuku 에서 돌아왔을 때 켜짐 표시를 맞춘다
 
     override fun onStop() {
         super.onStop()
-        inApps.sp.unregisterOnSharedPreferenceChangeListener(onPrefs)
+        prefs.sp.unregisterOnSharedPreferenceChangeListener(onPrefs)
         Hub.remove(hub)
+        if (ShizukuGate.onChange === onShizuku) ShizukuGate.onChange = null    // 갈래를 옮길 때는 새 화면이 먼저 뜬다
         RingWidget.refresh(this)
     }
 
@@ -176,11 +188,12 @@ class MainActivity : SettingsParts() {
         val stage = stage ?: return
         // 앱별 색과 배경 색은 빼고, 고르고 있는 색 그대로 보여 준다
         var s = (if (Hub.serviceOn) Hub.state else sample).copy(frontApp = "", backdrop = 0)
-        if (!Hub.serviceOn && SideItem.TIMER_LEFT in listOf(prefs.left, prefs.right)) s = s.copy(timer = Live.Timer(endsAt = 0, totalMs = 180_000, pausedLeft = 150_000))
+        if (!Hub.serviceOn && SideItem.TIMER_LEFT in prefs.leftItems + prefs.rightItems + prefs.belowItems) s = s.copy(timer = Live.Timer(endsAt = 0, totalMs = 180_000, pausedLeft = 150_000))
         if (colorTab == 1) s = s.copy(charging = true, chargeWatts = 25f, minutesToFull = 42)
         if (colorTab == 2) s = s.copy(charging = false, battery = 12)
         if (colorTab == 0 || colorTab == 3) s = s.copy(charging = s.charging && Hub.serviceOn && colorTab == 3)
-        stage.show(s, prefs, prefs.fit(Prefs.screenOf(this)), CutoutLocator.find(this)?.diameter ?: dp(24).toFloat())
+        stage.show(s, prefs, turned)
+        onStage.forEach { it(stage) }
     }
 
     // ── 첫 화면 ───────────────────────────────────────────
@@ -206,9 +219,11 @@ class MainActivity : SettingsParts() {
         addView(done, box(top = 2, side = 20))
         val panel = group(top = 8) {
             addView(text(getString(R.string.set_setup), 18f, ink, true), box(top = 12, side = 16))
-            step(1, R.string.set_accessibility, R.string.set_accessibility_why, ::accessibilityOn) { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            step(2, R.string.set_notices, R.string.set_notices_why, ::noticeOn) { openNoticeAccess() }
-            step(3, R.string.set_permissions, R.string.set_permissions_why, ::permissionsOn) { requestPermissions(PERMISSIONS, 1) }
+            fun one(n: Int, title: Int, why: Int, on: () -> Boolean, turn: () -> Boolean, go: () -> Unit) =
+                step(n, getString(title), getString(R.string.set_is_on, getString(title)), getString(why), { getString(R.string.set_turn_on, getString(title)) }, on, turn, go = go)
+            one(1, R.string.set_accessibility, R.string.set_accessibility_why, ::accessibilityOn, { true }) { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            one(2, R.string.set_notices, R.string.set_notices_why, ::noticeOn, ::accessibilityOn) { openNoticeAccess() }
+            one(3, R.string.set_permissions, R.string.set_permissions_why, ::permissionsOn, { accessibilityOn() && noticeOn() }) { requestPermissions(PERMISSIONS, 1) }
             link(getString(R.string.set_denied), getString(R.string.set_denied_sub)) { openAppInfo() }
         }
         binders += {
@@ -218,45 +233,61 @@ class MainActivity : SettingsParts() {
         }
     }
 
-    private fun LinearLayout.step(n: Int, title: Int, why: Int, on: () -> Boolean, go: () -> Unit) {
+    /**
+     * 차례가 있는 일 하나. 한 것은 체크와 [done] 만 남고, 지금 할 차례([turn])만 진한 단추다.
+     * [alone] 이면 차례가 안 된 것은 이름만 보인다. [n] 이 0 이면 차례 없이 하나뿐인 일이라 느낌표를 단다
+     */
+    private fun LinearLayout.step(n: Int, title: String, done: String, why: String, act: () -> String, on: () -> Boolean, turn: () -> Boolean, alone: Boolean = false, go: () -> Unit): View {
         val row = LinearLayout(context)
-        val mark = text("$n", 14f, getColor(R.color.on_fill), true).apply { gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO; setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f) }   // 동그라미 안에 들게
+        val mark = badge()
         val name = text("", 16f, ink, true)
-        val info = text(getString(why), 14f, ink2).apply { setLineSpacing(0f, 1.15f) }
-        val go = button(title) { go() }.apply { text = getString(R.string.set_turn_on, getString(title)) }
-        val before = listOf(::accessibilityOn, ::noticeOn, ::permissionsOn).take(n - 1)
+        // 빈 줄로 나눈 문단은 조금씩 띄운다
+        val info = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            why.split("\n\n").forEachIndexed { i, s -> addView(text(s, 14f, ink2).apply { setLineSpacing(0f, 1.15f) }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = if (i == 0) 0 else dp(8) }) }
+        }
+        val button = button(R.string.set_pick) { go() }
         row.addView(mark, LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(12) })
         row.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(name, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(2) })
             addView(info, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
-            addView(go, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+            addView(button, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         addView(row, box(top = 14, side = 16))
         binders += {
-            val ok = on()
-            info.visibility = if (ok) View.GONE else View.VISIBLE
-            go.visibility = info.visibility
-            // 지금 할 차례만 진한 단추
-            val turn = before.all { it() }
-            go.background = ripple(getColor(if (turn) R.color.fill else R.color.field), 24)
-            go.setTextColor(getColor(if (turn) R.color.on_fill else R.color.ink))
-            name.text = getString(title).let { if (ok) getString(R.string.set_is_on, it) else it }
-            name.setTextColor(if (ok) getColor(R.color.done) else ink)
-            mark.text = if (ok) "" else "$n"
-            mark.background = if (ok) icon(R.drawable.ic_check, getColor(R.color.done), 26) else round(getColor(R.color.fill), 13)
+            val ok = on(); val now = turn()
+            info.visibility = if (ok || alone && !now) View.GONE else View.VISIBLE
+            button.visibility = info.visibility
+            button.text = act()
+            button.background = ripple(getColor(if (now) R.color.fill else R.color.field), 24)
+            button.setTextColor(getColor(if (now) R.color.on_fill else R.color.ink))
+            name.text = if (ok) done else title
+            name.setTextColor(if (ok) getColor(R.color.done) else if (alone && !now) ink2 else ink)
+            mark.text = if (ok) "" else if (n == 0) "!" else "$n"
+            mark.background = if (ok) icon(R.drawable.ic_check, getColor(R.color.done), 26) else round(getColor(if (alone && !now) R.color.field else R.color.fill), 13)
+            mark.setTextColor(getColor(if (alone && !now) R.color.ink2 else R.color.on_fill))
         }
+        return row
     }
 
-    /** 미리보기. 화면을 내려도 위에 붙어 따라온다. 홈과 앱을 따로 쓰면 어느 쪽을 고치는지 고르는 탭이 붙는다. */
+    /** 미리보기. 화면을 내려도 위에 붙어 따라온다. 따로 쓰는 것이 있으면 어느 쪽을 고치는지 고르는 탭이 붙는다. 둘 다 따로면 넷 가운데 하나다 */
     private fun LinearLayout.stage() {
         val strip = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(getColor(R.color.bg))
             setPadding(dp(16), dp(8), dp(16), dp(8))
             addView(StageView(context).also { stage = it }, LinearLayout.LayoutParams(MATCH_PARENT, dp(116)))
-            val tabs = segments(listOf(R.string.set_apps, R.string.set_home), { if (homeTab) 1 else 0 }, side = 0) { homeTab = it == 1; refresh() }
-            binders += { tabs.visibility = if (prefs.splitHome) View.VISIBLE else View.GONE }
+            val places = segments(listOf(R.string.set_apps, R.string.set_home), { if (homeTab) 1 else 0 }, side = 0) { homeTab = it == 1; refresh() }
+            val ways = segments(listOf(R.string.set_wide, R.string.set_tall), { if (tallTab) 1 else 0 }, side = 0) { tallTab = it == 1; refresh() }
+            fun pair(home: Boolean, labels: List<Int>, top: Int, bottom: Int) =
+                segments(labels, { if (homeTab != home) -1 else if (tallTab) 1 else 0 }, 0, top, bottom) { homeTab = home; tallTab = it == 1; refresh() }
+            val four = listOf(pair(false, listOf(R.string.set_apps_wide, R.string.set_apps_tall), 12, 4), pair(true, listOf(R.string.set_home_wide, R.string.set_home_tall), 4, 10))
+            binders += {
+                val way = prefs.splitTall && onMain
+                fun View.show(on: Boolean) { visibility = if (on) View.VISIBLE else View.GONE }
+                places.show(prefs.splitHome && !way); ways.show(way && !prefs.splitHome); four.forEach { it.show(way && prefs.splitHome) }
+            }
             translationZ = 1f
             outlineProvider = null
         }
@@ -270,8 +301,8 @@ class MainActivity : SettingsParts() {
         heading(R.string.set_presets)
         val row = LinearLayout(context).apply { setPadding(dp(12), 0, dp(12), 0) }
         PRESETS.forEach { p ->
-            val on = { prefs.style == p.style && prefs.ringColor == p.ringColor && prefs.left == p.left && prefs.right == p.right }
-            val sides = listOf(p.left, p.right).filter { it != SideItem.EMPTY }.joinToString { getString(it.label) }
+            val on = { prefs.style == p.style && prefs.ringColor == p.ringColor && prefs.leftItems == p.leftItems && prefs.rightItems == p.rightItems && prefs.belowItems.isEmpty() }
+            val sides = (p.leftItems + p.rightItems).joinToString { getString(it.label) }
             row.addView(tile(p.label, dp(112 * big), on, sides) { prefs.wear(p) }.apply {
                 (getChildAt(0) as FrameLayout).addView(ring().apply { look = RingLook(p.style, p.ringColor, dp(30).toFloat(), dp(5).toFloat(), 0.72f, true, 3) })
             })
@@ -311,13 +342,22 @@ class MainActivity : SettingsParts() {
                 scroll.post { (prefs.style.ordinal / 2 * each).let { if (it + each > scroll.width && scroll.scrollX == 0) scroll.scrollTo(it - dp(24), 0) } }
             }
             toggle(R.string.set_signal, R.string.set_signal_sub, Prefs::showSignal)
-            toggle(R.string.set_split, R.string.set_split_sub, Prefs::splitHome)
         }
         // 화면에 보이는 것만 움직인다
         val seen = Rect()
         fun wake() { val on = !Hub.state.powerSave; rings.forEach { it.lively = on && it.getLocalVisibleRect(seen) } }
         viewTreeObserver.addOnScrollChangedListener(::wake)
         viewTreeObserver.addOnGlobalLayoutListener(::wake)
+    }
+
+    private fun LinearLayout.splits() {
+        heading(R.string.set_splits)
+        group {
+            toggle(R.string.set_split, R.string.set_split_sub, Prefs::splitHome)
+            toggle(R.string.set_split_tall, if (onMain) R.string.set_split_tall_sub else R.string.set_split_tall_folded, Prefs::splitTall)
+            val shared = note(getString(R.string.set_split_tall_shared), top = 0)
+            binders += { shared.visibility = if (prefs.splitTall) View.VISIBLE else View.GONE }
+        }
     }
 
     /** 글자를 키우면 그림 칸도 넓혀 이름이 안 끊기게 */
@@ -360,22 +400,28 @@ class MainActivity : SettingsParts() {
     private fun LinearLayout.menu() {
         for ((title, pages) in listOf(R.string.set_menu_look to Page.entries.take(3), R.string.set_menu_work to Page.entries.drop(3).take(3), R.string.set_menu_phone to Page.entries.drop(6))) {
             heading(title)
-            group { pages.forEach { p -> link(getString(p.title), getString(p.sub)) { startActivity(Intent(context, MainActivity::class.java).putExtra(PAGE, p.name)) } } }
+            group { pages.forEach { p -> link(getString(p.title), getString(p.sub)) { openPage(p) } } }
         }
     }
+    private fun openPage(p: Page) = startActivity(Intent(this, MainActivity::class.java).putExtra(PAGE, p.name))
 
     // ── 위치와 크기 ────────────────────────────────────────
 
     private val onMain get() = Prefs.screenOf(this) == "main"
+    /** 지금 든 방향이 아닌 탭을 고치는 중인가 */
+    private val turned get() = prefs.splitTall && onMain && tallTab != heldTall
 
-    private fun LinearLayout.placeNote() {
-        val note = note("", top = 8, bottom = 0)
-        binders += {
-            note.text = getString(if (onMain) R.string.set_place_other_cover else R.string.set_place_other_main) + " " + getString(when {
-                !accessibilityOn() -> R.string.set_place_off
-                prefs.splitHome && homeTab -> R.string.set_place_home   // 이 화면도 앱이라 홈용 값은 진짜 링에 안 나타난다
-                else -> R.string.set_place_live
-            })
+    private fun LinearLayout.mount() {
+        heading(R.string.set_mount)
+        group {
+            segments(Mount.entries.map { it.label }, { prefs.mount.ordinal }) { prefs.mount = Mount.entries[it] }
+            val parts = listOf(
+                note(getString(R.string.set_mount_note), top = 0, bottom = 4),
+                link(getString(R.string.set_mount_icons), getString(R.string.set_mount_icons_sub)) { openPage(Page.ICONS) },
+                text(getString(R.string.set_inside), 16f, ink).also { addView(it, box(top = 14)) },
+                segments(Inside.entries.map { it.label }, { prefs.inside.ordinal }) { prefs.inside = Inside.entries[it] },
+            )
+            binders += { parts.forEach { it.visibility = if (prefs.mount == Mount.CAMERA) View.GONE else View.VISIBLE } }
         }
     }
 
@@ -386,15 +432,37 @@ class MainActivity : SettingsParts() {
             // 구멍을 못 찾은 화면에서는 어디로든 옮길 수 있어야 한다
             val found = CutoutLocator.find(context) != null
             val m = resources.displayMetrics
-            val rx = if (found) 60 else m.widthPixels / 2
-            val ry = if (found) 60 else 200
-            fun fit() = prefs.fit(screen)
-            fun save(f: Fit) = prefs.setFit(screen, f)
-            slider(R.string.set_x, -rx..rx, R.string.set_x_less, R.string.set_x_more, { fit().dx }, { save(fit().copy(dx = it)) }, ::signed)
-            slider(R.string.set_y, -ry..ry, R.string.set_y_less, R.string.set_y_more, { fit().dy }, { save(fit().copy(dy = it)) }, ::signed)
-            slider(R.string.set_grow, -30..80, R.string.set_smaller, R.string.set_bigger, { fit().grow }, { save(fit().copy(grow = it)) }, ::signed)
-            slider(R.string.set_thick, 2..30, R.string.set_thinner, R.string.set_thicker, { fit().thick }, { save(fit().copy(thick = it)) }) { "$it" }
-            addView(button(R.string.set_reset, strong = false) { prefs.resetFit(screen) }, box(top = 8, bottom = 14, width = WRAP_CONTENT))
+            val live = note("", bottom = 0)
+            val hole = if (found) Reach(-60..60, -60..60, -30..80, 2..30) else Reach(-m.widthPixels / 2..m.widthPixels / 2, -200..200, -30..80, 2..30)
+            lateinit var bar: Reach
+            binders += {
+                val home = prefs.splitHome && homeTab   // 이 화면도 앱이라 홈용 값은 진짜 링에 안 나타난다
+                live.text = getString(when {
+                    !accessibilityOn() -> R.string.set_place_off
+                    home && turned -> R.string.set_place_home_turned
+                    home -> R.string.set_place_home
+                    turned -> R.string.set_place_turned
+                    else -> R.string.set_place_live
+                })
+                bar = barSeat(Panel(context, turned), prefs, prefs.fit(screen, Mount.BAR_START)).reach!!
+            }
+            // 놓는 곳에 따라 옮길 수 있는 거리가 달라 눈금도 따로 둔다. 상단바 왼쪽과 오른쪽은 같은 값을 쓴다
+            fun sliders(mount: Mount, reach: () -> Reach) = addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                fun fit() = prefs.fit(screen, mount)
+                fun save(f: Fit) = prefs.setFit(screen, f, mount)
+                // 상단바에서는 눈금 밖으로 저장된 값이 눈금 끝과 같다. 숫자도 그렇게 보여야 단추가 헛돌지 않는다
+                fun now(v: Int, r: IntRange) = if (mount == Mount.CAMERA) v else v.coerceIn(r)
+                slider(R.string.set_x, { reach().dx }, R.string.set_x_less, R.string.set_x_more, { now(fit().dx, reach().dx) }, { save(fit().copy(dx = it)) }, ::signed)
+                slider(R.string.set_y, { reach().dy }, R.string.set_y_less, R.string.set_y_more, { now(fit().dy, reach().dy) }, { save(fit().copy(dy = it)) }, ::signed)
+                slider(R.string.set_grow, { reach().grow }, R.string.set_smaller, R.string.set_bigger, { now(fit().grow, reach().grow) }, { save(fit().copy(grow = it)) }, ::signed)
+                slider(R.string.set_thick, { reach().thick }, R.string.set_thinner, R.string.set_thicker, { now(fit().thick, reach().thick) }, { save(fit().copy(thick = it)) }) { "$it" }
+                binders += { visibility = if ((prefs.mount == Mount.CAMERA) == (mount == Mount.CAMERA)) View.VISIBLE else View.GONE }
+            })
+            sliders(Mount.CAMERA) { hole }
+            sliders(Mount.BAR_START) { bar }
+            addView(button(R.string.set_reset, strong = false) { prefs.resetFit(screen) }, box(top = 8, width = WRAP_CONTENT))
+            note(getString(if (onMain) R.string.set_place_other_cover else R.string.set_place_other_main), top = 10)
         }
     }
 
@@ -460,34 +528,72 @@ class MainActivity : SettingsParts() {
 
     // ── 링 옆 글자 ─────────────────────────────────────────
 
-    private fun LinearLayout.sides() {
-        group(top = 8) {
-            val items = SideItem.entries - SideItem.EMPTY
-            choose(R.string.set_left, items, { it.label }, { prefs.left }, clear = SideItem.EMPTY) { prefs.left = it }
-            choose(R.string.set_right, items, { it.label }, { prefs.right }, clear = SideItem.EMPTY) { prefs.right = it }
-            fun only(item: SideItem, vararg rows: View) { binders += { rows.forEach { it.visibility = if (item == prefs.left || item == prefs.right) View.VISIBLE else View.GONE } } }
-            only(
-                SideItem.DAYS_LEFT,
-                link(getString(R.string.set_day), null, { if (prefs.dayDate == 0) getString(R.string.set_pick) else LocalDate.ofEpochDay(prefs.dayDate.toLong()).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)) }) {
-                    val at = if (prefs.dayDate == 0) LocalDate.now() else LocalDate.ofEpochDay(prefs.dayDate.toLong())
-                    DatePickerDialog(context, R.style.App_Dialog, { _, y, m, d -> prefs.dayDate = LocalDate.of(y, m + 1, d).toEpochDay().toInt() }, at.year, at.monthValue - 1, at.dayOfMonth).run { show(); window!!.decorView.clipToOutline = true }   // 머리띠도 둥근 모서리 안으로
-                },
-                link(getString(R.string.set_day_name), null, { prefs.dayName.ifEmpty { getString(R.string.set_none) } }) {
-                    ask(R.string.set_day_name, prefs.dayName, R.string.set_day_name_hint, Prefs.DAY_NAME_MAX) { prefs.dayName = it }
-                },
-            )
-            only(SideItem.MY_TEXT, link(getString(R.string.set_my_text), null, { prefs.myText.ifEmpty { getString(R.string.set_write) } }) {
-                ask(R.string.set_my_text, prefs.myText, null, Prefs.MY_TEXT_MAX) { prefs.myText = it }
-            })
-            note(getString(R.string.set_sides_note), top = 2)
+    /** 자리 하나: 고른 것이 놓이는 차례대로 늘어서고, 고르는 창은 맨 아랫줄이 연다. 링이 [off] 에 있으면 이 자리는 안 나온다. 안 나오는 까닭은 아래에 적는다 */
+    private fun LinearLayout.slot(title: Int, what: KMutableProperty1<Prefs, List<SideItem>>, off: Mount?) {
+        heading(title)
+        group {
+            for (i in 0 until Prefs.SIDE_MAX) { picked(i, what); extras { what.get(prefs).getOrNull(i) } }
+            link(getString(R.string.set_side_pick), null, { count(what.get(prefs).size) }) {
+                several(title, R.string.set_side_order, SideItem.entries - SideItem.EMPTY, { it.label }, Prefs.SIDE_MAX, { what.get(prefs) }) { what.set(prefs, it) }
+            }
+            if (off == null) note(getString(R.string.set_below_note), top = 2)
+            else {
+                val away = note(getString(R.string.set_side_off), top = 2)
+                binders += { away.visibility = if (prefs.mount == off) View.VISIBLE else View.GONE }
+                val crowded = note(getString(R.string.set_side_crowded), top = 2)
+                onStage += { crowded.visibility = if (it.crowded(left = off == Mount.BAR_START)) View.VISIBLE else View.GONE }
+            }
         }
+    }
+
+    /** [i] 번째로 고른 것. 화살표는 한 칸 앞으로 */
+    private fun LinearLayout.picked(i: Int, what: KMutableProperty1<Prefs, List<SideItem>>) {
+        val name = text("", 16f, ink)
+        val up = iconButton(R.drawable.ic_up, "", null) { what.set(prefs, what.get(prefs).toMutableList().apply { if (i < size) add(i - 1, removeAt(i)) }) }
+        val drop = iconButton(R.drawable.ic_delete, "", null) { what.set(prefs, what.get(prefs).filterIndexed { n, _ -> n != i }) }
+        val row = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56)
+            setPadding(dp(16), dp(4), dp(6), dp(4))
+            addView(name, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            for (b in listOf(up, drop)) addView(b, LinearLayout.LayoutParams(dp(48), dp(48)))
+        }
+        addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        binders += {
+            val item = what.get(prefs).getOrNull(i)
+            row.visibility = if (item == null) View.GONE else View.VISIBLE
+            if (item != null) {
+                name.setText(item.label)
+                up.visibility = if (i == 0) View.INVISIBLE else View.VISIBLE
+                up.contentDescription = getString(R.string.set_side_up, name.text)
+                drop.contentDescription = getString(R.string.set_app_colors_remove, name.text)
+            }
+        }
+    }
+
+    /** 고른 것에 딸린 값. 그것을 고른 줄 바로 아래에 나온다 */
+    private fun LinearLayout.extras(item: () -> SideItem?) {
+        fun only(what: SideItem, vararg rows: View) { binders += { rows.forEach { it.visibility = if (item() == what) View.VISIBLE else View.GONE } } }
+        only(
+            SideItem.DAYS_LEFT,
+            link(getString(R.string.set_day), null, { if (prefs.dayDate == 0) getString(R.string.set_pick) else LocalDate.ofEpochDay(prefs.dayDate.toLong()).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)) }) {
+                val at = if (prefs.dayDate == 0) LocalDate.now() else LocalDate.ofEpochDay(prefs.dayDate.toLong())
+                DatePickerDialog(context, R.style.App_Dialog, { _, y, m, d -> prefs.dayDate = LocalDate.of(y, m + 1, d).toEpochDay().toInt() }, at.year, at.monthValue - 1, at.dayOfMonth).run { show(); window!!.decorView.clipToOutline = true }   // 머리띠도 둥근 모서리 안으로
+            },
+            link(getString(R.string.set_day_name), null, { prefs.dayName.ifEmpty { getString(R.string.set_none) } }) {
+                ask(R.string.set_day_name, prefs.dayName, R.string.set_day_name_hint, Prefs.DAY_NAME_MAX) { prefs.dayName = it }
+            },
+        )
+        only(SideItem.MY_TEXT, link(getString(R.string.set_my_text), null, { prefs.myText.ifEmpty { getString(R.string.set_write) } }) {
+            ask(R.string.set_my_text, prefs.myText, null, Prefs.MY_TEXT_MAX) { prefs.myText = it }
+        })
     }
 
     private fun LinearLayout.letters() {
         heading(R.string.set_letters)
         group {
-            slider(R.string.set_text_size, 9..20, R.string.set_smaller, R.string.set_bigger, { prefs.textSize }, { prefs.textSize = it }) { "$it" }
-            slider(R.string.set_text_weight, 1..9, R.string.set_thinner, R.string.set_thicker, { prefs.textWeight / 100 }, { prefs.textWeight = it * 100 }) { "$it" }
+            slider(R.string.set_text_size, { 9..20 }, R.string.set_smaller, R.string.set_bigger, { prefs.textSize }, { prefs.textSize = it }) { "$it" }
+            slider(R.string.set_text_weight, { 1..9 }, R.string.set_thinner, R.string.set_thicker, { prefs.textWeight / 100 }, { prefs.textWeight = it * 100 }) { "$it" }
             addView(View(context), LinearLayout.LayoutParams(0, dp(10)))
         }
     }
@@ -503,6 +609,7 @@ class MainActivity : SettingsParts() {
                 toggle(R.string.set_bar_wave, R.string.set_bar_wave_sub, Prefs::barWave),
                 toggle(R.string.set_bar_notice, null, Prefs::barNotice),
                 link(getString(R.string.set_muted), null, { count(prefs.mutedApps.size) }) { pickApps(AppPickerActivity.MUTED) },
+                toggle(R.string.set_swipe, R.string.set_swipe_sub, Prefs::swipeClears),
                 toggle(R.string.set_bar_charging, null, Prefs::barCharging),
                 toggle(R.string.set_bar_recording, R.string.set_bar_recording_sub, Prefs::barRecording),
                 silent(),
@@ -522,7 +629,38 @@ class MainActivity : SettingsParts() {
         }
     }
 
-    // ── 길게 누르기와 타이머 ────────────────────────────────
+    // ── 누르기와 타이머 ─────────────────────────────────────
+
+    private fun LinearLayout.tap() {
+        heading(R.string.set_tap_what)
+        group {
+            note(getString(R.string.set_tap_note), bottom = 4)
+            fun some(what: List<Tap>) = options(what, { it.label }, {
+                when (it) {
+                    Tap.TO_START -> R.string.set_tap_to_start_sub
+                    Tap.PHONE -> R.string.set_tap_phone_sub
+                    Tap.NONE -> null
+                }
+            }, { prefs.tap }) { prefs.tap = it }
+            some(listOf(Tap.TO_START)); toStart(); some(Tap.entries - Tap.TO_START)
+        }
+    }
+
+    /** "맨 위로"에 딸린 것: 따로 켜는 접근성과 안 되는 곳. 안 쓰는데 켜져 있으면 꺼도 된다고 알린다 */
+    private fun LinearLayout.toStart() {
+        val name = getString(R.string.set_scroll)
+        val go = { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        val used = listOf(
+            step(0, getString(R.string.set_turn_on, name), getString(R.string.set_is_on, name), getString(R.string.set_scroll_why), { getString(R.string.set_scroll_open) }, ::scrollOn, { true }, go = go),
+            note(getString(R.string.set_scroll_limits), top = 6, bottom = 10),
+        )
+        val spare = link(getString(R.string.set_scroll_off), getString(R.string.set_scroll_off_sub), go = go)
+        binders += {
+            val on = prefs.tap == Tap.TO_START
+            used.forEach { it.visibility = if (on) View.VISIBLE else View.GONE }
+            spare.visibility = if (!on && scrollOn()) View.VISIBLE else View.GONE
+        }
+    }
 
     private fun LinearLayout.press() {
         heading(R.string.set_press_what)
@@ -552,7 +690,7 @@ class MainActivity : SettingsParts() {
                 time.contentDescription = "${getString(R.string.set_timer_length)}, ${time.text}"
             }
             note(getString(R.string.set_timer_note), bottom = 2)
-            nudges(getString(R.string.set_timer), time, minutes, R.string.set_shorter, R.string.set_longer, { prefs.timerMinutes }) { prefs.timerMinutes = it }
+            nudges(getString(R.string.set_timer), time, { minutes }, R.string.set_shorter, R.string.set_longer, { prefs.timerMinutes }) { prefs.timerMinutes = it }
             fun running() = Hub.state.timer != null || TimerCenter.current(context) != null
             val go = button(R.string.set_timer_start) { if (running()) TimerCenter.cancel(context) else TimerCenter.start(context, prefs.timerMinutes); refresh() }
             binders += { go.setText(if (running()) R.string.set_timer_stop else R.string.set_timer_start) }
@@ -575,9 +713,11 @@ class MainActivity : SettingsParts() {
         group {
             toggle(R.string.set_finance, R.string.set_finance_sub, Prefs::hideFinance)
             link(getString(R.string.set_finance_warn), getString(R.string.set_finance_warn_sub)) { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            toggle(R.string.set_games, null, Prefs::hideGames)
+            toggle(R.string.set_videos, null, Prefs::hideVideos)
+            link(getString(R.string.set_hidden_apps), getString(R.string.set_hidden_apps_sub), { count(prefs.hiddenApps.size) }) { pickApps(AppPickerActivity.HIDDEN) }
             toggle(R.string.set_landscape, R.string.set_landscape_sub, Prefs::hideLandscape)
             toggle(R.string.set_upside_down, R.string.set_upside_down_sub, Prefs::hideUpsideDown)
-            link(getString(R.string.set_hidden_apps), null, { count(prefs.hiddenApps.size) }) { pickApps(AppPickerActivity.HIDDEN) }
         }
     }
 
@@ -610,6 +750,37 @@ class MainActivity : SettingsParts() {
         }
     }
 
+    /** 받기, 켜기, 허락. 셋 가운데 지금 할 것 하나만 펼쳐진다 */
+    private fun LinearLayout.shizuku() {
+        var at = ShizukuGate.State.NONE
+        binders += { at = ShizukuGate.state(this@MainActivity) }
+        // 권한을 받고 돌아오면(컴퓨터로 받았어도) 목록으로 바뀐다
+        binders += { if (StatusIcons.allowed(this@MainActivity)) recreate() }
+        if (asking) askShizuku()    // 기다리는 사이 화면이 새로 만들어졌다(돌리기·접기)
+        note(getString(R.string.set_icons_need), top = 4, bottom = 0)
+        heading(R.string.set_shizuku)
+        group {
+            step(1, getString(R.string.set_shizuku_get), getString(R.string.set_shizuku_got), getString(R.string.set_shizuku_get_sub), { getString(R.string.set_shizuku_store) }, { at > ShizukuGate.State.NONE }, { true }, alone = true) {
+                open(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$SHIZUKU")), Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")))
+            }
+            step(2, getString(R.string.set_shizuku_run), getString(R.string.set_shizuku_ran), getString(R.string.set_shizuku_run_sub), { getString(R.string.set_shizuku_open) }, { at > ShizukuGate.State.STOPPED }, { at >= ShizukuGate.State.STOPPED }, alone = true) {
+                packageManager.getLaunchIntentForPackage(SHIZUKU)?.let { open(it) }
+            }
+            step(3, getString(R.string.set_shizuku_allow), "", getString(R.string.set_shizuku_allow_sub), { getString(if (asking) R.string.set_shizuku_wait else R.string.set_shizuku_ask) }, { false }, { at >= ShizukuGate.State.ASK }, alone = true) {
+                if (!asking) { askShizuku(); refresh() }
+            }
+            val guide = link(getString(R.string.set_shizuku_guide), null) { open(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/guide/setup/"))) }
+            binders += { guide.visibility = if (at == ShizukuGate.State.STOPPED) View.VISIBLE else View.GONE }
+            note(getString(R.string.set_shizuku_after))
+        }
+    }
+
+    /** 권한을 부탁한다. 이미 기다리는 부탁이 있으면 또 묻지 않고 그 답을 함께 받는다 */
+    private fun askShizuku() {
+        asking = true
+        ShizukuGate.request(this) { ok -> asking = false; if (!isDestroyed) { refresh(); if (!ok) say(R.string.set_shizuku_failed) } }
+    }
+
     private fun LinearLayout.quickStar() {
         heading(R.string.set_quickstar)
         group {
@@ -618,9 +789,7 @@ class MainActivity : SettingsParts() {
         }
     }
 
-    private fun LinearLayout.iconsLocked() {
-        // 컴퓨터에서 권한을 주고 돌아오면 목록으로 바뀐다
-        binders += { if (StatusIcons.allowed(this@MainActivity)) recreate() }
+    private fun LinearLayout.computer() {
         heading(R.string.set_adb)
         group {
             note(getString(R.string.set_adb_note), bottom = 0)
@@ -731,6 +900,11 @@ class MainActivity : SettingsParts() {
         }
     }
 
+    private fun LinearLayout.helpLook() {
+        heading(R.string.set_help_look)
+        group { tip(R.string.set_help_sides, R.string.set_help_sides_sub); tip(R.string.set_help_mount, R.string.set_help_mount_sub); tip(R.string.set_help_split, R.string.set_help_split_sub) }
+    }
+
     private fun LinearLayout.helpFix() {
         heading(R.string.set_help_fix)
         group {
@@ -753,8 +927,11 @@ class MainActivity : SettingsParts() {
 
     // ── 켜짐 확인과 다른 화면 열기 ───────────────────────────
 
-    private fun accessibilityOn() = Hub.serviceOn || getSystemService(AccessibilityManager::class.java)
-        .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).any { it.resolveInfo?.serviceInfo?.packageName == packageName }
+    private fun accessibilityOn() = Hub.serviceOn || enabled(RingService::class.java)
+    private fun scrollOn() = ScrollService.on || enabled(ScrollService::class.java)
+    /** 우리 접근성은 둘이고 따로 켜진다: 링, "맨 위로" */
+    private fun enabled(service: Class<*>) = getSystemService(AccessibilityManager::class.java)
+        .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).any { it.resolveInfo?.serviceInfo?.name == service.name }
     private fun noticeOn() = getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(NOTICE_SERVICE)
     private fun permissionsOn() = PERMISSIONS.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
@@ -778,6 +955,12 @@ class MainActivity : SettingsParts() {
         const val PAGE = "page"
         /** 홈과 앱을 따로 쓸 때 지금 고치는 쪽. 갈래를 옮겨 다녀도 이어지게 화면 밖에 둔다 */
         private var homeTab = false
+        /** 가로와 세로를 따로 쓸 때 지금 고치는 쪽. 펼친 화면에서만 켜진다. [heldTall] 은 마지막으로 본, 폰을 든 방향 */
+        private var tallTab = false
+        private var heldTall = false
+        /** Shizuku 의 답을 기다리는 중. 1분이 넘을 수 있어 그사이 화면이 새로 만들어져도 이어지게 화면 밖에 둔다 */
+        private var asking = false
+        private const val SHIZUKU = "moe.shizuku.privileged.api"
         private const val APP_COLOR = 1
         private const val SAVE = 2
         private const val LOAD = 3

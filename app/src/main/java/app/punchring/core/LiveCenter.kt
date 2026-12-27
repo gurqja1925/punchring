@@ -75,11 +75,15 @@ object LiveCenter : LiveActions {
             is Live.Music -> if (NoticeService.instance?.openPlayer() != true) Quick.openApp(context, item.pkg)
             is Live.Timer, is Live.Recording, is Live.Charging, is Live.LowBattery -> return
         }
-        if (item is Live.Notice) dismiss(item)
+        if (item is Live.Notice) edit { dismiss(item) }      // 눌러 연 알림을 지울지는 그 알림이 정한다(openNotice)
     }
 
-    /** 바에서만 치운다. 알림은 알림창에 남고, 타이머는 계속 돌다 울린다. 울리는 것을 치우면 멎는다. */
-    override fun dismiss(item: Live) { if (item is Live.Timer && item.ringing) silenceTimer() else edit { dismiss(item) } }
+    /** 밀어 치웠다. 타이머는 계속 돌다 울리고, 울리는 것을 치우면 멎는다. 알림은 [Prefs.swipeClears] 를 켰을 때만 알림창에서도 지운다. */
+    override fun dismiss(item: Live) {
+        if (item is Live.Timer && item.ringing) return silenceTimer()
+        edit { dismiss(item) }
+        if (item is Live.Notice && app?.let { Prefs(it).swipeClears } == true) NoticeService.instance?.clear(item.id)
+    }
     override fun cancelTimer() { app?.let(TimerCenter::cancel) }
     override fun toggleTimer() { app?.let(TimerCenter::hold) }
     override fun extendTimer() { app?.let(TimerCenter::extend) }

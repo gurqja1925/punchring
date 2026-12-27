@@ -25,7 +25,7 @@ object StatusIcons {
     private fun before(context: Context) = context.getSharedPreferences("status_icons", Context.MODE_PRIVATE)
     private fun now(context: Context): String? = Settings.Secure.getString(context.contentResolver, KEY)
 
-    /** 컴퓨터에서 adb 로 권한을 준 뒤에만 참이다 */
+    /** 컴퓨터에서 adb 로 권한을 주거나 [ShizukuGate] 로 받은 뒤에만 참이다 */
     fun allowed(context: Context) = context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
     fun list(context: Context): List<Icon> = split(now(context)).let { hidden -> SLOTS.map { (slot, label) -> Icon(slot, label, slot in hidden) } }

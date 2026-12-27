@@ -2,6 +2,10 @@
 <resources>
     <string name="core_service_summary">앞 카메라 자리에 배터리 상태를 보여 줍니다</string>
     <string name="core_service_description">앞 카메라 자리에 배터리 상태를 띄우려면 이 권한이 있어야 합니다. 은행 앱 등에서 이 표시를 숨기고 앱마다 모습을 바꾸려고 어떤 앱이 앞에 떴는지 봅니다. ‘배경에 맞추기’를 켰을 때만 가끔 화면을 찍어 맨 위 상단바 자리의 색을 재고 바로 버립니다. 화면에 있는 글자나 내용은 읽지 않고, 찍은 것을 저장하지 않으며, 인터넷도 쓰지 않습니다.</string>
+    <!-- 감아올리기 접근성 서비스. 시스템의 접근성 목록에 따로 나온다 -->
+    <string name="core_scroll_service">펀치링 맨 위로</string>
+    <string name="core_scroll_summary">링을 누르면 보던 화면을 맨 위로 올려 줍니다</string>
+    <string name="core_scroll_description">링을 누를 때 하는 일로 ‘맨 위로’를 골랐을 때만 필요합니다. 링을 누르면 손가락 대신 화면을 몇 번 쓸어내려 맨 위로 올려 줍니다. 그동안 위로 얼마나 남았는지를 숫자로만 확인하고, 화면에 있는 글자는 읽지 않습니다. 은행·결제 앱과 게임, 통화 중에는 움직이지 않습니다. ‘맨 위로’를 안 쓰면 꺼 두세요. 꺼도 링은 그대로 보입니다.</string>
     <string name="core_notice_service">펀치링 알림·음악</string>
     <string name="core_timer">타이머</string>
     <string name="core_timer_on">돌아가는 중</string>
@@ -19,6 +23,21 @@
     <string name="core_shortcut_5">5분 타이머</string>
     <string name="core_shortcut_10">10분 타이머</string>
     <string name="core_mobile">모바일</string>
+    <!-- 폰 상태 카드 -->
+    <string name="core_fact_battery">배터리</string>
+    <string name="core_fact_full_in">다 찰 때까지</string>
+    <string name="core_fact_power_in">충전 속도</string>
+    <string name="core_fact_power_out">배터리 소모</string>
+    <string name="core_fact_volts">배터리 전압</string>
+    <string name="core_fact_heat">배터리 온도</string>
+    <string name="core_fact_storage">빈 용량</string>
+    <string name="core_fact_ram">램</string>
+    <string name="core_fact_link">인터넷</string>
+    <string name="core_fact_up">켜진 지</string>
+    <!-- 앞은 남은 크기, 뒤는 전체 크기 -->
+    <string name="core_fact_left">%1$s 비어 있음 / %2$s</string>
+    <string name="core_fact_signal">신호 %1$d/4</string>
+    <string name="core_fact_days">%1$d일 %2$d시간</string>
     <!-- 상단바 아이콘 -->
     <string name="core_icon_clock">시계</string>
     <string name="core_icon_battery">배터리</string>

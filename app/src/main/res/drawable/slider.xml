@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:id="@android:id/background" android:gravity="fill_horizontal|center_vertical" android:height="6dp"><shape><corners android:radius="3dp" /><solid android:color="@color/line" /></shape></item>
+    <!-- 이 층이 없으면 ProgressBar 가 보조 진행(0)을 그림 전체에 적용해, 그림을 갈아 끼울 때 찬 만큼이 지워진다 -->
+    <item android:id="@android:id/secondaryProgress" android:drawable="@android:color/transparent" />
     <item android:id="@android:id/progress" android:gravity="fill_horizontal|center_vertical" android:height="6dp"><clip><shape><corners android:radius="3dp" /><solid android:color="@color/fill" /></shape></clip></item>
 </layer-list>

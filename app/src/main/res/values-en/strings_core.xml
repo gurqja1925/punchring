@@ -2,6 +2,10 @@
 <resources>
     <string name="core_service_summary">Shows your battery level around the front camera</string>
     <string name="core_service_description">PunchRing needs this permission to draw your battery level around the front camera. It checks which app is in front, so it can hide the ring in banking apps and the like and change its look per app. Only if you turn on “Match the background” does it take a screenshot now and then, measure the color of the status bar area, and discard it right away. It never reads the text or content on your screen, never saves a screenshot, and does not use the internet.</string>
+    <!-- 감아올리기 접근성 서비스. 시스템의 접근성 목록에 따로 나온다 -->
+    <string name="core_scroll_service">PunchRing Jump to top</string>
+    <string name="core_scroll_summary">Tap the ring to go back to the top of what you are viewing</string>
+    <string name="core_scroll_description">You only need this if you chose “Jump to top” as what tapping the ring does. When you tap the ring, it swipes the screen down a few times for you until you are back at the top. Meanwhile it checks how far is left as numbers only, and never reads the text on your screen. It does nothing in banking and payment apps, in games, or during calls. If you don’t use “Jump to top”, leave this off. The ring still shows without it.</string>
     <string name="core_notice_service">PunchRing notifications and music</string>
     <string name="core_timer">Timer</string>
     <string name="core_timer_on">Running</string>
@@ -19,6 +23,21 @@
     <string name="core_shortcut_5">5-min timer</string>
     <string name="core_shortcut_10">10-min timer</string>
     <string name="core_mobile">Mobile</string>
+    <!-- 폰 상태 카드 -->
+    <string name="core_fact_battery">Battery</string>
+    <string name="core_fact_full_in">Full in</string>
+    <string name="core_fact_power_in">Charging watts</string>
+    <string name="core_fact_power_out">Battery drain</string>
+    <string name="core_fact_volts">Battery voltage</string>
+    <string name="core_fact_heat">Battery temperature</string>
+    <string name="core_fact_storage">Storage space left</string>
+    <string name="core_fact_ram">RAM</string>
+    <string name="core_fact_link">Internet</string>
+    <string name="core_fact_up">On for</string>
+    <!-- 앞은 남은 크기, 뒤는 전체 크기 -->
+    <string name="core_fact_left">%1$s free of %2$s</string>
+    <string name="core_fact_signal">Signal %1$d/4</string>
+    <string name="core_fact_days">%1$dd %2$dh</string>
     <!-- 상단바 아이콘 -->
     <string name="core_icon_clock">Clock</string>
     <string name="core_icon_battery">Battery</string>

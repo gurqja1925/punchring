@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -32,6 +33,7 @@ import app.punchring.model.Hub
 import app.punchring.model.Knob
 import app.punchring.model.Live
 import app.punchring.model.LongPress
+import app.punchring.model.Mount
 import app.punchring.model.Prefs
 import app.punchring.model.SideItem
 import org.junit.After
@@ -47,7 +49,11 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowNotificationListenerService
 import org.robolectric.shadows.ShadowWindowManagerImpl
 import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.TimeUnit
@@ -243,7 +249,7 @@ class CoreSmokeTest {
         fun running() = ReflectionHelpers.getField<Boolean>(monitor, "running")
         fun polling() = ReflectionHelpers.getField<Handler>(monitor, "handler").hasCallbacks(ReflectionHelpers.getField(monitor, "tick"))
         assertTrue(running()); assertFalse("잴 것이 없다", polling())
-        Prefs(app).left = SideItem.DATA_SPEED; idle(10)
+        Prefs(app).leftItems = listOf(SideItem.DATA_SPEED); idle(10)
         assertTrue("속도를 고르면 잰다", polling())
         window("viva.republica.toss")
         assertFalse(running()); assertFalse("숨은 동안", polling())
@@ -252,7 +258,7 @@ class CoreSmokeTest {
         screen(false, true)
         assertFalse(running()); assertFalse(polling())
         screen(true, false)
-        Prefs(app).left = SideItem.EMPTY; idle(2_100)
+        Prefs(app).leftItems = listOf(SideItem.EMPTY); idle(2_100)
         assertFalse(polling())
         battery(50, 1); idle(10)
         assertTrue("충전 중", polling())
@@ -392,10 +398,32 @@ class CoreSmokeTest {
         setHome("my.launcher"); connect(); idle(3_000)
         val monitor = ReflectionHelpers.getField<Any>(service.get(), "monitor")
         fun polling() = ReflectionHelpers.getField<Handler>(monitor, "handler").hasCallbacks(ReflectionHelpers.getField(monitor, "tick"))
-        Prefs(app).splitHome = true; Prefs(app, true).right = SideItem.DATA_SPEED; idle(2_100)
+        Prefs(app).splitHome = true; Prefs(app, true).rightItems = listOf(SideItem.DATA_SPEED); idle(2_100)
         assertFalse("앱에서는 안 고름", polling())
         window("my.launcher"); idle(600); assertTrue("홈에서만", polling())
         window("com.kakao.talk"); idle(2_100); assertFalse(polling())
+    }
+
+    /** 상단바 끝에 놓으면 그쪽 자리는 안 그리므로 재지도 않는다 */
+    @Test fun speedDoesNotPollForAnUndrawnSide() {
+        connect(); idle(3_000)
+        val monitor = ReflectionHelpers.getField<Any>(service.get(), "monitor")
+        for ((mount, drawn) in listOf(Mount.CAMERA to setOf("left", "right", "below"), Mount.BAR_START to setOf("right", "below"), Mount.BAR_END to setOf("left", "below"))) for (at in listOf("left", "right", "below")) {
+            Prefs(app).run { this.mount = mount; for (k in listOf("left", "right", "below")) sp.edit().putString(k, if (k == at) "DATA_SPEED" else "EMPTY").apply() }; idle(2_100)
+            assertEquals("$mount $at", at in drawn, ReflectionHelpers.getField<Handler>(monitor, "handler").hasCallbacks(ReflectionHelpers.getField(monitor, "tick")))
+        }
+    }
+
+    /** 펼친 화면을 세로로 들 때만 고른 속도도 잰다 */
+    @Test fun speedPollsForTallSide() {
+        for ((q, tall) in listOf("w970dp-h728dp-land" to false, "w728dp-h970dp-port" to true)) {
+            RuntimeEnvironment.setQualifiers("$q-420dpi")
+            Prefs(app).splitTall = true; Prefs(app, tall = true).belowItems = listOf(SideItem.DATA_SPEED)
+            connect(); idle(3_000)
+            val monitor = ReflectionHelpers.getField<Any>(service.get(), "monitor")
+            assertEquals(q, tall, ReflectionHelpers.getField<Handler>(monitor, "handler").hasCallbacks(ReflectionHelpers.getField(monitor, "tick")))
+            service.get().onUnbind(null)
+        }
     }
 
     /** 켰을 때만, 바뀐 뒤 한 번, 그 뒤로 드물게. 금융 앱·숨은 동안·꺼진 화면은 찍지 않는다 */
@@ -433,6 +461,55 @@ class CoreSmokeTest {
         assertEquals("", Hub.actions!!.notices().joinToString("") { it.title + it.text })
         notices.onNotificationRemoved(old); assertEquals(2, Hub.state.noticeCount)
         notices.onDestroy(); assertEquals(0, Hub.state.noticeCount); assertEquals(emptyList<Live>(), Hub.actions!!.notices())
+    }
+
+    /** 밀어 치울 때만, 켰을 때만, 지울 수 있는 것만 알림창에서도 지운다 */
+    @Test fun swipingTheCardClearsTheRealNotice() {
+        connect(); idle(50)
+        val cleared = ArrayList<String>()
+        fun put(vararg all: StatusBarNotification) {
+            notices.activeNotifications.toList().forEach { notices.cancelNotification(it.key) }
+            all.forEach { shadowOf(notices).addActiveNotification(it) }
+            cleared.clear(); cleared += all.map { it.key }
+        }
+        fun gone() = cleared - notices.activeNotifications.map { it.key }.toSet()
+        fun card(n: StatusBarNotification) = Live.Notice(n.key, n.packageName, "", null, "", "", 0)
+        notices.onListenerConnected()
+        val a = sbn("talk", 1, 10); val b = sbn("mail", 2, 20)
+        put(a, b); Hub.actions!!.dismiss(card(a))
+        assertEquals("처음에는 안 지운다", emptyList<String>(), gone())
+        Prefs(app).swipeClears = true; idle(20)
+        Hub.actions!!.dismiss(card(a)); assertEquals(listOf(a.key), gone())
+        put(a, b); Hub.actions!!.open(card(a)); assertEquals("눌러 열기는 그대로", emptyList<String>(), gone())
+        val ongoing = sbn("down", 3, 30) { setOngoing(true) }
+        put(ongoing); Hub.actions!!.dismiss(card(ongoing)); assertEquals(emptyList<String>(), gone())
+        val head = sbn("talk", 4, 40) { setGroup("g"); setGroupSummary(true) }; val one = sbn("talk", 5, 50) { setGroup("g") }; val two = sbn("talk", 6, 60) { setGroup("g") }
+        put(head, one, two, b); Hub.actions!!.dismiss(card(one)); assertEquals("묶음에 다른 글이 남았다", listOf(one.key), gone())
+        Hub.actions!!.dismiss(card(two)); assertEquals("마지막이면 묶음 제목도", listOf(head.key, one.key, two.key), gone())
+    }
+
+    @Implements(NotificationListenerService::class) class RevokedListener : ShadowNotificationListenerService() {
+        @Implementation override fun cancelNotification(key: String) = throw SecurityException("알림 접근이 거둬졌다")
+    }
+
+    /** 알림을 지우려는 순간 알림 접근이 거둬져도 죽지 않는다 */
+    @Test @Config(shadows = [RevokedListener::class]) fun clearingAfterAccessIsRevoked() {
+        val open = PendingIntent.getActivity(app, 0, Intent("x"), PendingIntent.FLAG_IMMUTABLE)
+        val head = sbn("talk", 1, 10) { setGroup("g"); setGroupSummary(true) }; val one = sbn("talk", 2, 20) { setGroup("g"); setAutoCancel(true); setContentIntent(open) }
+        for (n in listOf(head, one)) shadowOf(notices).addActiveNotification(n)
+        assertTrue(notices.openNotice(one.key))
+        notices.clear(one.key)
+    }
+
+    @Test fun gamesAndVideosHide() {
+        fun install(pkg: String, kind: Int) = shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = pkg; applicationInfo = ApplicationInfo().apply { packageName = pkg; category = kind } })
+        install("a.game", ApplicationInfo.CATEGORY_GAME); install("a.tv", ApplicationInfo.CATEGORY_VIDEO)
+        connect(); idle(50)
+        window("a.game"); assertTrue("처음에는 안 숨긴다", ringShown())
+        Prefs(app).hideGames = true; idle(20); assertFalse(ringShown())
+        window("a.tv"); assertTrue(ringShown())
+        Prefs(app).hideVideos = true; idle(20); assertFalse(ringShown())
+        window("com.kakao.talk"); assertTrue(ringShown())
     }
 
     /** 앱 이름과 그림은 한 번만 읽되, 앱을 업데이트하거나 언어가 바뀌면 새로 읽는다 */

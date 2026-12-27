@@ -4,8 +4,12 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.os.SystemClock
 import android.view.View
+import app.punchring.model.Link
 import app.punchring.model.Live
 import kotlin.math.PI
 import kotlin.math.cos
@@ -33,6 +37,19 @@ class RingView(context: Context) : View(context) {
     /** 있으면 배터리 대신 남은 시간만큼 그린다. 울리는 중이면 링 전체가 깜빡인다 */
     var timer: Live.Timer? = null
         set(v) { if (field != v) { field = v; invalidate(); updateTicker(); count.run() } }
+
+    /** 상단바에 놓은 링의 가운데에 쓸 것. 없으면 비운다 */
+    private var inside: SideLabel? = null
+    private var insideInk = 0
+    private var insideIcon: Drawable? = null
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create(Typeface.DEFAULT, 700, false); fontFeatureSettings = "tnum"; textAlign = Paint.Align.CENTER }
+
+    fun inside(label: SideLabel?, color: Int) {
+        if (label == inside && color == insideInk) return
+        inside = label; insideInk = color
+        insideIcon = label?.icons?.firstOrNull()?.let { context.getDrawable(it)!!.mutate().apply { setTint(color) } }
+        invalidate()
+    }
 
     private var gauge: Int? = null
     private var shownGauge = 0f
@@ -124,6 +141,7 @@ class RingView(context: Context) : View(context) {
         if (g != null) {
             // 남은 거리의 40%씩 따라간다
             shownGauge = if (!canMove() || kotlin.math.abs(g - shownGauge) < 1) g.toFloat() else shownGauge + (g - shownGauge) * 0.4f
+            drawInside(c, x, y, l, Math.round(shownGauge))
             return painter.drawGauge(c, x, y, l, shownGauge / 100f)
         }
         val now = SystemClock.uptimeMillis()
@@ -140,7 +158,22 @@ class RingView(context: Context) : View(context) {
             val t = (now - fillFrom) / FILL_MS
             if (t >= 1f) fillFrom = -1 else { val k = 1 - t; percent *= 1 - k * k * k * k }
         }
+        drawInside(c, x, y, l, null)
         painter.draw(c, x, y, l, time, percent, color)
+    }
+
+    /** 카메라 구멍이 아니라 뒤가 비치므로 옆 글자와 같은 바탕을 깐다. 게이지가 도는 동안은 숫자도 [gauge] 를 따라간다 */
+    private fun drawInside(c: Canvas, x: Float, y: Float, l: RingLook, gauge: Int?) {
+        val label = inside ?: return
+        ink.style = Paint.Style.FILL; ink.color = chipColor(insideInk)
+        c.drawCircle(x, y, l.hole / 2 + l.thick * 0.5f, ink)
+        val size = l.hole * 0.64f
+        if (label.link != Link.NONE) return drawLink(c, ink, label.link, label.level, insideInk, x - size / 2, y, size)
+        insideIcon?.let { it.setBounds((x - size / 2).toInt(), (y - size / 2).toInt(), (x + size / 2).toInt(), (y + size / 2).toInt()); return it.draw(c) }
+        val text = gauge?.toString() ?: label.text
+        ink.color = insideInk
+        ink.textSize = l.hole * if (text.length > 2) 0.46f else 0.62f
+        c.drawText(text, x, y - (ink.ascent() + ink.descent()) / 2, ink)
     }
 
     private companion object {

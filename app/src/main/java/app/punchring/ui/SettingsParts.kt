@@ -21,15 +21,18 @@ import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
+import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
@@ -146,6 +149,53 @@ abstract class SettingsParts : Activity() {
                 .setNegativeButton(R.string.set_close, null).show()
         }
 
+    /** [max] 개까지 고르는 창. 고른 차례를 번호로 보여 주고, 누를 때마다 바로 적용한다. 다 차면 [note] 자리에 까닭이 나온다 */
+    protected fun <E> several(title: Int, note: Int, items: List<E>, label: (E) -> Int, max: Int, get: () -> List<E>, set: (List<E>) -> Unit) {
+        val rows = object : BaseAdapter() {
+            override fun getCount() = items.size
+            override fun getItem(i: Int) = items[i]
+            override fun getItemId(i: Int) = i.toLong()
+            override fun areAllItemsEnabled() = false
+            override fun isEnabled(i: Int) = items[i] in get() || get().size < max
+            override fun getView(i: Int, old: View?, parent: ViewGroup): View {
+                val row = old as? LinearLayout ?: LinearLayout(parent.context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(56)
+                    setPadding(dp(24), dp(6), dp(24), dp(6))
+                    accessibilityClassName("android.widget.CheckBox")
+                    addView(text("", 16f, ink), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                    addView(badge(), LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(12) })
+                }
+                val at = get().indexOf(items[i])
+                (row.getChildAt(0) as TextView).apply { setText(label(items[i])); typeface = if (at >= 0) SEMIBOLD else Typeface.DEFAULT }
+                (row.getChildAt(1) as TextView).apply { text = "${at + 1}"; visibility = if (at >= 0) View.VISIBLE else View.INVISIBLE }
+                row.stateDescription = if (at >= 0) getString(R.string.set_nth, at + 1) else getString(R.string.pick_off)
+                row.alpha = if (isEnabled(i)) 1f else 0.45f
+                return row
+            }
+        }
+        val why = text("", 14f, ink2).apply { setLineSpacing(0f, 1.15f); setPadding(dp(24), dp(6), dp(24), dp(10)); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        fun tell() { val full = get().size >= max; why.text = if (full) getString(R.string.set_full, max) else getString(note); why.setTextColor(if (full) ink else ink2); why.typeface = if (full) SEMIBOLD else Typeface.DEFAULT }
+        tell()
+        val list = ListView(this).apply {
+            divider = null
+            adapter = rows
+            setOnItemClickListener { _, _, i, _ -> val now = get(); val e = items[i]; set(if (e in now) now - e else now + e); tell(); rows.notifyDataSetChanged() }
+        }
+        val all = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(why); addView(list, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)) }
+        AlertDialog.Builder(this).setTitle(title).setView(all)
+            .setNeutralButton(R.string.set_clear) { _, _ -> set(emptyList()) }
+            .setNegativeButton(R.string.set_close, null).show()
+    }
+
+    /** 번호를 넣는 동그라미. 글자를 키워도 동그라미 안에 들게 dp 로 쓴다 */
+    protected fun badge() = text("", 14f, getColor(R.color.on_fill), true).apply {
+        gravity = Gravity.CENTER
+        setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        background = round(getColor(R.color.fill), 13)
+    }
+
     /** 펼쳐 놓고 하나를 고르는 줄들 */
     protected fun <E> LinearLayout.options(items: List<E>, label: (E) -> Int, sub: (E) -> Int?, get: () -> E, set: (E) -> Unit) = items.forEach { e ->
         val name = text(twoLines(getString(label(e)), sub(e)?.let(::getString)), 16f, ink).apply { setLineSpacing(0f, 1.12f) }
@@ -169,18 +219,16 @@ abstract class SettingsParts : Activity() {
         addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
-    protected fun LinearLayout.slider(title: Int, range: IntRange, less: Int, more: Int, get: () -> Int, set: (Int) -> Unit, show: (Int) -> String) {
+    /** [range] 는 다른 값에 따라 바뀌어도 된다 */
+    protected fun LinearLayout.slider(title: Int, range: () -> IntRange, less: Int, more: Int, get: () -> Int, set: (Int) -> Unit, show: (Int) -> String) {
         val name = getString(title)
         val value = text("", 15f, ink, true).apply { fontFeatureSettings = "tnum" }
         val bar = SeekBar(context).apply {
-            min = range.first; max = range.last
-            progressDrawable = context.getDrawable(if (range.first == -range.last) R.drawable.slider_center else R.drawable.slider)
             thumb = context.getDrawable(R.drawable.slider_thumb)
             thumbOffset = dp(12); setPadding(dp(14), 0, dp(14), 0)
             splitTrack = false
             background = null
             contentDescription = name
-            keyProgressIncrement = 1
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) { if (user) set(p) }
                 override fun onStartTrackingTouch(s: SeekBar) {}
@@ -192,7 +240,15 @@ abstract class SettingsParts : Activity() {
             addView(value)
         }, box(top = 16, side = 16))
         nudges(name, bar, range, less, more, get, set)
+        var was: IntRange? = null
         binders += {
+            val now = range()
+            if (now != was) {
+                was = now
+                bar.min = now.first; bar.max = now.last
+                bar.keyProgressIncrement = 1        // 범위를 바꾸면 시스템이 크게 잡는다
+                bar.progressDrawable = getDrawable(if (now.first == -now.last) R.drawable.slider_center else R.drawable.slider)
+            }
             val v = get()
             bar.progress = v
             value.text = show(v)
@@ -201,8 +257,8 @@ abstract class SettingsParts : Activity() {
     }
 
     /** [middle] 양옆에 1씩 빼고 더하는 단추 */
-    protected fun LinearLayout.nudges(name: String, middle: View, range: IntRange, less: Int, more: Int, get: () -> Int, set: (Int) -> Unit) {
-        fun nudge(by: Int, icon: Int, what: Int) = iconButton(icon, "$name ${getString(what)}", getColor(R.color.field)) { set((get() + by).coerceIn(range)) }
+    protected fun LinearLayout.nudges(name: String, middle: View, range: () -> IntRange, less: Int, more: Int, get: () -> Int, set: (Int) -> Unit) {
+        fun nudge(by: Int, icon: Int, what: Int) = iconButton(icon, "$name ${getString(what)}", getColor(R.color.field)) { set((get() + by).coerceIn(range())) }
         addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(nudge(-1, R.drawable.ic_minus, less), LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -211,7 +267,7 @@ abstract class SettingsParts : Activity() {
         }, box(top = 4, bottom = 4, side = 14))
     }
 
-    protected fun LinearLayout.segments(labels: List<Int>, at: () -> Int, side: Int = 14, pick: (Int) -> Unit): View {
+    protected fun LinearLayout.segments(labels: List<Int>, at: () -> Int, side: Int = 14, top: Int = 12, bottom: Int = 10, pick: (Int) -> Unit): View {
         val row = LinearLayout(context).apply { background = round(getColor(R.color.field), 24) }
         labels.forEachIndexed { i, s ->
             val t = text(getString(s), 14f, ink).apply {
@@ -228,7 +284,7 @@ abstract class SettingsParts : Activity() {
                 t.typeface = if (on) SEMIBOLD else Typeface.DEFAULT
             }
         }
-        addView(row, box(top = 12, bottom = 10, side = side))
+        addView(row, box(top, bottom, side))
         return row
     }
 

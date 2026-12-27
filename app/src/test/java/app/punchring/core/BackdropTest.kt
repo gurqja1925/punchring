@@ -5,7 +5,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.os.Looper
+import app.punchring.model.Fit
 import app.punchring.model.Hub
+import app.punchring.model.Mount
 import app.punchring.model.Prefs
 import app.punchring.model.RingState
 import app.punchring.ui.contrast
@@ -33,6 +35,16 @@ class BackdropTest {
         }
         assertEquals(0xFF203040.toInt(), Backdrop.middle(Backdrop.strip(b, 80, 120..280)))
         assertTrue(Backdrop.strip(b, 5_000, IntRange.EMPTY).size == 100 * 200)
+    }
+
+    /** 어디에 놓아도 링 자신은 안 잰다 */
+    @Test fun skipsTheRingWhereverItIs() {
+        fun columns(mount: Mount, dx: Int = 0, hole: Hole? = null) = Backdrop.columns(mount, Fit(dx, 0, 6, 9), hole, 1000, 80)
+        val hole = Hole(300f, 40f, 60f)
+        assertEquals(245..395, columns(Mount.CAMERA, dx = 20, hole = hole))
+        assertTrue("구멍을 못 찾으면 가운데", 500 in columns(Mount.CAMERA))
+        assertEquals(0..160, columns(Mount.BAR_START, hole = hole)); assertEquals(0..190, columns(Mount.BAR_START, dx = 30)); assertEquals(0..160, columns(Mount.BAR_START, dx = -30))
+        assertEquals(840..1000, columns(Mount.BAR_END, hole = hole)); assertEquals(810..1000, columns(Mount.BAR_END, dx = -30))
     }
 
     @Test fun blockedScreenIsUnknown() {

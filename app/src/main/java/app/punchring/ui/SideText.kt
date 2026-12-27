@@ -7,7 +7,9 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.text.format.DateFormat
 import app.punchring.R
+import app.punchring.model.Inside
 import app.punchring.model.Link
+import app.punchring.model.Mount
 import app.punchring.model.Prefs
 import app.punchring.model.Ringer
 import app.punchring.model.RingState
@@ -21,6 +23,17 @@ import kotlin.math.abs
 /** 링 옆 한쪽: 아이콘들과 그 뒤의 짧은 글. [link] 는 세기까지 그리는 연결 아이콘 */
 data class SideLabel(val text: String = "", val icons: List<Int> = emptyList(), val link: Link = Link.NONE, val level: Int = 0) {
     val isEmpty get() = text.isEmpty() && icons.isEmpty() && link == Link.NONE
+}
+
+/** 왼쪽·오른쪽·아래에 실제로 그리는 것. 상단바 끝에서는 화면 안쪽 자리만 쓰고, 시각이 링 바로 옆이다. 배터리 숫자가 링 안에 있으면 옆에는 또 쓰지 않는다 */
+fun sideRows(p: Prefs): List<List<SideItem>> {
+    val once = if (p.inside == Inside.BATTERY) setOf(SideItem.CLOCK, SideItem.BATTERY) else setOf(SideItem.CLOCK)
+    fun inward(items: List<SideItem>) = listOf(SideItem.CLOCK) + (items - once)
+    return when (p.mount) {
+        Mount.CAMERA -> listOf(p.leftItems, p.rightItems, p.belowItems)
+        Mount.BAR_START -> listOf(emptyList(), inward(p.rightItems), p.belowItems)
+        Mount.BAR_END -> listOf(inward(p.leftItems), emptyList(), p.belowItems)
+    }
 }
 
 /** 링 옆에 쓸 것. 보여 줄 것이 없으면 빈 것 */
@@ -45,6 +58,13 @@ fun sideLabel(c: Context, item: SideItem, s: RingState, p: Prefs, now: Long = Sy
         R.drawable.ic_ring_data_saver.takeIf { s.dataSaver },
     ))
     else -> SideLabel(sideText(c, item, s, p, now))
+}
+
+/** 상단바에 놓은 링의 가운데. 카메라 둘레의 링이거나 비워 두면 없다 */
+fun insideLabel(c: Context, s: RingState, p: Prefs): SideLabel? = if (p.mount == Mount.CAMERA) null else when (p.inside) {
+    Inside.NONE -> null
+    Inside.BATTERY -> SideLabel("${s.battery}")
+    Inside.LINK -> sideLabel(c, SideItem.CONNECTION_ICON, s, p)
 }
 
 private fun sideText(c: Context, item: SideItem, s: RingState, p: Prefs, now: Long): String = when (item) {

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 받는 이벤트를 적지 않는다. 감아올리는 동안에만 ToStart 가 켠다 -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/core_scroll_description"
+    android:settingsActivity="app.punchring.ui.MainActivity"
+    android:summary="@string/core_scroll_summary" />

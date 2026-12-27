@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- 상단바 아이콘 숨기기. 컴퓨터에서 adb 로 줘야만 생긴다 -->
+    <!-- 상단바 아이콘 숨기기. 컴퓨터에서 adb 로 주거나 Shizuku 로 받아야만 생긴다 -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- /core: 권한 -->
 
@@ -37,6 +37,16 @@
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/ring_service" />
+        </service>
+        <service
+            android:name=".core.ScrollService"
+            android:exported="false"
+            android:label="@string/core_scroll_service"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/scroll_service" />
         </service>
         <service
             android:name=".core.NoticeService"
@@ -68,6 +78,13 @@
             android:exported="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
+        <!-- Shizuku 앱이 이어질 때 여기로 알린다. 시스템과 adb 만 부를 수 있다. 라이브러리가 exported 가 아니면 앱을 죽인다 -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <!-- /core -->
 
         <!-- 설정 -->

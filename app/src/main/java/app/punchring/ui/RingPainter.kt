@@ -6,6 +6,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.SweepGradient
+import app.punchring.model.Mount
 import app.punchring.model.Prefs
 import app.punchring.model.RingState
 import app.punchring.model.RingStyle
@@ -21,18 +22,19 @@ const val LOW_PERCENT = 20
 /** 카메라·마이크를 쓰는 중. 충전(초록)·부족(빨강)과 헷갈리지 않는 주황 + 위쪽 불빛 */
 const val PRIVACY_COLOR = 0xFFFF9A1F.toInt()
 
-/** 링 한 장을 그리는 데 필요한 값. [hole] 은 링 안지름, 길이는 모두 px */
+/** 링 한 장을 그리는 데 필요한 값. [hole] 은 링 안지름, 길이는 모두 px. [mini] 는 상단바에 놓는 작은 링: 잔 무늬를 덜고 밖으로 덜 나온다 */
 data class RingLook(
     val style: RingStyle, val color: Int, val hole: Float, val thick: Float,
-    val percent: Float, val bars: Boolean, val signal: Int, val lamp: Boolean = false,
+    val percent: Float, val bars: Boolean, val signal: Int, val lamp: Boolean = false, val mini: Boolean = false,
 ) {
+    private val over get() = if (mini) style.miniOver else style.over
     /** 가장 큰 신호 막대의 키. 링이 아주 가늘거나 굵어도 네 칸이 세어지게 구멍 크기로 묶는다 */
     val barTall: Float get() = thick.coerceIn(hole * 0.12f, hole * 0.2f)
     /** 링 바깥으로 더 필요한 자리 */
-    val margin: Float get() = 1f + max(if (bars) barTall - thick else 0f, thick * max(style.over, if (lamp) 0.35f else 0.1f))
+    val margin: Float get() = 1f + max(if (bars) barTall - thick else 0f, thick * max(over, if (lamp) 0.35f else 0.1f))
     val outer: Float get() = hole / 2 + thick + margin
     /** 옆 글자가 비켜 설 반지름. 귀·꽃잎처럼 튀어나온 데와 안 겹치게 */
-    val beside: Float get() = hole / 2 + thick * (1 + if (style > RingStyle.SNOW) style.over else 0f)
+    val beside: Float get() = hole / 2 + thick * (1 + if (style > RingStyle.SNOW || mini) over else 0f)
 }
 
 /** 센 것부터: 카메라·마이크 > 충전 > 부족 > 앞에 뜬 앱의 색 > 뒤 배경에 맞춘 색 > 고른 색 */
@@ -72,7 +74,7 @@ fun contrast(a: Int, b: Int): Float {
 fun ringLook(s: RingState, p: Prefs, hole: Float, thick: Float): RingLook {
     val lamp = p.privacyColor && (s.cameraInUse || s.micInUse)
     val timer = p.timerRing && s.timer != null
-    return RingLook(p.style, if (timer && !lamp) calmColor(s, p) else ringColor(s, p), hole, thick, s.battery / 100f, p.showSignal, if (s.airplane) 0 else s.signal, lamp)
+    return RingLook(p.style, if (timer && !lamp) calmColor(s, p) else ringColor(s, p), hole, thick, s.battery / 100f, p.showSignal, if (s.airplane) 0 else s.signal, lamp, p.mount != Mount.CAMERA)
 }
 
 /** 링을 그린다. 안드로이드 뷰를 몰라서 창·설정 미리보기·위젯이 같이 쓴다. */
@@ -136,16 +138,16 @@ class RingPainter {
             }
             RingStyle.DOTS -> {
                 val len = r * 2 * PI.toFloat() * (360 - gap) / 360
-                val n = (len / (l.thick * 1.22f)).toInt().coerceAtLeast(8)
+                val n = (len / (l.thick * if (l.mini) 1.5f else 1.22f)).toInt().coerceAtLeast(8)
                 for (i in 0 until n) {
                     val f = (i + 0.5f) / n
-                    dot(c, cx, cy, r, angle(f, gap), l.thick * 0.42f, if (f <= p || (i == 0 && p > 0)) color else track)
+                    dot(c, cx, cy, r, angle(f, gap), l.thick * if (l.mini) 0.5f else 0.42f, if (f <= p || (i == 0 && p > 0)) color else track)
                 }
             }
             RingStyle.GLOW -> {
-                for (i in 0 until 8) arc(c, cx, cy, r, gap, 0f, p, l.thick * (2.6f - i * 0.23f), fade(color, 0.04f + 0.018f * i))
+                for (i in 0 until 8) arc(c, cx, cy, r, gap, 0f, p, l.thick * (if (l.mini) 1.95f - i * 0.16f else 2.6f - i * 0.23f), fade(color, 0.04f + 0.018f * i))
                 arc(c, cx, cy, r, gap, 0f, 1f, l.thick * 0.42f, track)
-                arc(c, cx, cy, r, gap, 0f, p, l.thick * 0.5f, mix(color, Color.WHITE, 0.5f))
+                arc(c, cx, cy, r, gap, 0f, p, l.thick * if (l.mini) 0.6f else 0.5f, mix(color, Color.WHITE, if (l.mini) 0.25f else 0.5f))
             }
             RingStyle.WAVE -> {
                 arc(c, cx, cy, l.hole / 2 + l.thick * SEA / 2, gap, p, 1f, l.thick * SEA, track)
@@ -225,6 +227,7 @@ class RingPainter {
         val sea = l.thick * SEA
         val calm = Math.toDegrees((l.thick * 1.6f / r).toDouble()).toFloat()
         val start = angle(0f, gap)
+        val waves = if (l.mini) 4 else WAVES
         paint.style = Paint.Style.FILL
         paint.color = color
         path.rewind()
@@ -232,7 +235,7 @@ class RingPainter {
         for (i in 0..n) {
             val a = total * i / n
             val e = min(1f, min(a, total - a) / calm)
-            val w = a / 180 * PI.toFloat() * WAVES - phase
+            val w = a / 180 * PI.toFloat() * waves - phase
             val h = inner + sea + l.thick * 0.36f * size * e * e * (3 - 2 * e) * sin(w - 0.55f * sin(w))
             val rad = Math.toRadians((start + a).toDouble())
             val x = cx + h * cos(rad).toFloat()
@@ -276,7 +279,7 @@ class RingPainter {
         paint.style = Paint.Style.FILL
 
         val box = l.outer
-        for (i in 0 until FLAKES) {
+        for (i in 0 until if (l.mini) 0 else FLAKES) {
             val seed = i * 0.618f % 1f
             val size = l.thick * (0.16f + 0.12f * (i * 0.37f % 1f))
             val fall = (seed + time * (0.16f + 0.12f * (i * 0.71f % 1f))) % 1f

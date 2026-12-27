@@ -37,6 +37,7 @@ import app.punchring.model.Blip
 import app.punchring.model.Blip.Mode.Kind
 import app.punchring.model.Hub
 import app.punchring.model.Link
+import app.punchring.model.Mount
 import app.punchring.model.Prefs
 import app.punchring.model.RingState
 import app.punchring.model.Ringer
@@ -139,7 +140,7 @@ class StatusMonitor(private val context: Context) {
     private var batteryRead = false
     private var flowing = false          // 실제로 충전 중(꽂혀만 있고 보호 기능으로 멈춘 때는 아님)
     private var millivolts = 0
-    private var microAmps = !Build.MANUFACTURER.equals("samsung", true)
+    private var microAmps = false        // 한 번 알아내면 그대로 간다
 
     private fun onBattery(i: Intent) {
         val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -165,7 +166,7 @@ class StatusMonitor(private val context: Context) {
     private fun watts(): Float {
         if (!flowing) return 0f
         val raw = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-        if (raw != Int.MIN_VALUE && abs(raw) > MAX_MILLIAMPS) microAmps = true
+        microAmps = microAmps || isMicro(raw)
         return chargeWatts(raw, millivolts, microAmps)
     }
 
@@ -323,8 +324,10 @@ class StatusMonitor(private val context: Context) {
     /** 멈춰 있으면 한 번 재고, 계속 잴 것이 있을 때만 이어진다. */
     private fun poll() { if (!handler.hasCallbacks(tick)) tick.run() }
 
-    /** 지금 보이는 자리(홈이나 앱)의 옆 글자에 속도가 있나 */
-    private fun showsSpeed() = Prefs(context, Hub.state.home).run { left == SideItem.DATA_SPEED || right == SideItem.DATA_SPEED }
+    /** 지금 보이는 자리(홈이나 앱, 가로나 세로)의 옆·아래 글자에 속도가 있나. 링이 상단바 끝에 있으면 그쪽 자리는 안 그린다(SideView.show) */
+    private fun showsSpeed() = Prefs(context, Hub.state.home, Prefs.tallNow(context)).run {
+        SideItem.DATA_SPEED in belowItems || mount != Mount.BAR_START && SideItem.DATA_SPEED in leftItems || mount != Mount.BAR_END && SideItem.DATA_SPEED in rightItems
+    }
 
     fun measure() {
         val watts = watts()
@@ -360,7 +363,10 @@ class StatusMonitor(private val context: Context) {
             AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED,
         )
 
-        /** 전류는 µA 로 준다고 되어 있지만 삼성은 mA 로 준다. 부호도 폰마다 다르다. 소수 한 자리까지. */
+        /** 전류는 µA 로 준다고 되어 있지만 삼성은 mA 로 준다. 값이 너무 크면 삼성이어도 µA 다. */
+        fun isMicro(current: Int) = !Build.MANUFACTURER.equals("samsung", true) || current != Int.MIN_VALUE && abs(current) > MAX_MILLIAMPS
+
+        /** 부호는 폰마다 달라 안 본다. 소수 한 자리까지. */
         fun chargeWatts(current: Int, millivolts: Int, microAmps: Boolean): Float {
             if (current == Int.MIN_VALUE) return 0f
             val milliamps = abs(current) / if (microAmps) 1000f else 1f

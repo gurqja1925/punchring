@@ -150,9 +150,21 @@ class NoticeService : NotificationListenerService() {
     fun openNotice(key: String): Boolean {
         val sbn = runCatching { getActiveNotifications(arrayOf(key)) }.getOrNull()?.firstOrNull() ?: return false
         if (!launch(sbn.notification.contentIntent)) return false
-        if (sbn.notification.flags and Notification.FLAG_AUTO_CANCEL != 0) cancelNotification(key)
+        if (sbn.notification.flags and Notification.FLAG_AUTO_CANCEL != 0) remove(key)
         return true
     }
+
+    /** 알림창에서 지운다. 진행 중이거나 못 지우게 해 둔 알림은 둔다. 묶음에 하나 남은 것이면 빈 제목이 남지 않게 묶음 제목도 지운다. */
+    fun clear(key: String) {
+        val all = runCatching { activeNotifications }.getOrNull() ?: return
+        val sbn = all.firstOrNull { it.key == key }?.takeIf { it.isClearable } ?: return
+        remove(key)
+        all.filter { it.groupKey == sbn.groupKey && it.key != key }.singleOrNull()
+            ?.takeIf { it.isClearable && it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 }?.let { remove(it.key) }
+    }
+
+    /** 알림 접근이 막 거둬졌으면 SecurityException 이 난다 */
+    private fun remove(key: String) { runCatching { cancelNotification(key) } }
 
     private fun launch(intent: PendingIntent?): Boolean {
         val options = ActivityOptions.makeBasic()
