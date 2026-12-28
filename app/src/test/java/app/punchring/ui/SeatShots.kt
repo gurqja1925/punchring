@@ -257,6 +257,61 @@ class SeatShots : Rig() {
         RuntimeEnvironment.setFontScale(1f)
     }
 
+    /** 짧은 알약이 어느 화면, 어느 자리, 어떤 링 크기, 큰 글자에서도 규칙대로다: 양옆에 자리가 있으면 구멍이 한가운데, 없으면 넓은 쪽에 모은다 */
+    @Test fun shortPills() {
+        still()
+        val near = Screen("near", "w360dp-h760dp-port") { w, _ -> w / 2 + 14f to 17f }        // 구멍이 가운데서 조금 벗어난 폰
+        val side = Screen("side", "w360dp-h760dp-port") { w, _ -> w - 78f to 17f }            // 60dp 는 안 되지만 나눌 수는 있는 자리
+        val edge = Screen("edge", "w360dp-h760dp-port") { w, _ -> 24f to 17f }
+        val shots = LinkedHashMap<String, Bitmap>()
+        for (scale in listOf(1f, 1.5f)) for (s in all + near + side + edge) for (mount in if (s in listOf(narrow, land)) Mount.entries else listOf(Mount.CAMERA)) for ((size, fit) in listOf("" to Fit(0, 0, 6, 9), " 큰 링" to Fit(0, 0, 60, 20), " 작은 링" to Fit(0, 0, -14, 3))) {
+            val both = mount == Mount.CAMERA && s != tall && s != tallRight && s != edge
+            if (size != "" && (!both || s == side)) continue
+            RuntimeEnvironment.setFontScale(scale); Prefs(service).mount = mount; on(s)
+            if (mount == Mount.CAMERA) { Prefs(service).setFit(Prefs.screenOf(service), fit); idle(100) }
+            for (x in listOf(music(), notice(), notice().copy(title = "김수한무거북이와두루미"), ringingCall(), call(3725), route(), delivery(), download(100), Live.Timer(endsAt = now + 86_300_000, totalMs = 86_400_000))) for (time in if (mount == Mount.CAMERA) listOf("") else listOf("12:34", "1:19")) {
+                Hub.setLive(listOf(x)); idle(); bar.clock = time       // 상단바 자리에서는 시각의 자릿수가 값의 자리를 바꾼다
+                val name = "$scale ${s.name} $mount$size ${x.id} $time"
+                inScreen(name)
+                if (both) balanced(name) else assertTrue("$name 글 한도", inner<View>("pillText").layoutParams.width <= 44 * d + 1)
+                lens?.takeIf { mount != Mount.CAMERA }?.let { l -> assertTrue("$name 카메라를 덮지 않는다", params(1).let { p -> p.x + p.width <= l.left || p.x >= l.right }) }
+                val text = inner<android.widget.TextView>("pillText"); val wide = text.paint.measureText(text.text.toString())
+                if (x !is Live.Notice && x !is Live.Music && (both || text.text[0].isDigit())) assertTrue("$name 가 잘렸다: ${text.text} $wide / ${text.layoutParams.width}", wide <= text.layoutParams.width + 0.5f || !both && text.layoutParams.width == 0)
+                if (x.id in listOf("music", "nav", "call") && s != turned && s != out && s != land) snap(if (s == tall || s == tallRight) (h / d).toInt() else 60, light = true).let { b ->
+                    // 링 둘레만 오려 모은다
+                    val ww = (300 * d).toInt(); val hh = (60 * d).toInt(); val c = Bitmap.createBitmap(ww, hh, Bitmap.Config.ARGB_8888)
+                    Canvas(c).drawBitmap(b, -(inner<Float>("cx") - ww / 2).coerceIn(0f, (b.width - ww).toFloat()), -(inner<Float>("cy") - hh / 2).coerceIn(0f, (b.height - hh).toFloat()), null)
+                    shots["$name"] = c
+                }
+            }
+            Hub.setLive(emptyList()); idle()
+        }
+        RuntimeEnvironment.setFontScale(1f)
+        for ((n, part) in listOf("1" to shots.filterKeys { it.startsWith("1.0") }, "big" to shots.filterKeys { it.startsWith("1.5") })) {
+            val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 24f; color = Color.BLACK }; val ww = (300 * d).toInt(); val hh = (60 * d).toInt()
+            val b = Bitmap.createBitmap(3 * (ww + 10), (hh + 40) * ((part.size + 2) / 3), Bitmap.Config.ARGB_8888); val c = Canvas(b); c.drawColor(0xFFB9C0C8.toInt())
+            part.entries.forEachIndexed { i, (name, x) -> c.drawBitmap(x, i % 3 * (ww + 10f), i / 3 * (hh + 40f) + 32, null); c.drawText(name, i % 3 * (ww + 10f) + 6, i / 3 * (hh + 40f) + 24, ink) }
+            save(b, "short-3-seats-$n")
+        }
+    }
+
+    /** README 에 실을 만한 그림: 위는 짧은 알약, 아래는 긴 알약 */
+    @Test fun docPills() {
+        Prefs(service).apply { leftItems = listOf(); rightItems = listOf() }; still()
+        on(narrow); idle(100)
+        val song = music().copy(art = Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888).also { b -> Canvas(b).drawRoundRect(0f, 0f, 300f, 300f, 75f, 75f, Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = android.graphics.BitmapShader(art(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }) })
+        val xs = listOf(song.copy(title = "봄비 내리는 저녁"), notice().copy(icon = mark(Color.WHITE, 0xFF2F7DD1.toInt(), R.drawable.ic_notice, 34), title = "김민지 팀장님"))
+        val wide = 564; val gap = 24; val line = 60; val low = 52; val high = (low * d * wide / w).toInt()
+        val b = Bitmap.createBitmap(1200, gap + 2 * (high + line), Bitmap.Config.ARGB_8888); val c = Canvas(b)
+        c.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, 1200f, b.height.toFloat(), 0xFFBBD3E6.toInt(), 0xFFF1E3D3.toInt(), Shader.TileMode.CLAMP) })
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF16181C.toInt(); textSize = 26f; textAlign = Paint.Align.CENTER }
+        for ((row, length) in BarLength.entries.withIndex()) {
+            Prefs(service).barLength = length; idle(100)
+            xs.forEachIndexed { i, x -> Hub.setLive(listOf(x)); idle(); c.frame(snap(low, light = i == 0), gap + i * (wide + gap), gap + row * (high + line), wide, high, service.getString(length.label), ink) }
+        }
+        save(b, "doc-pills")
+    }
+
     @Test fun barRows() {
         full()
         for (mount in listOf(Mount.BAR_START, Mount.BAR_END)) for (s in listOf(narrow, out, land, tall)) for (size in listOf(13, 24)) {

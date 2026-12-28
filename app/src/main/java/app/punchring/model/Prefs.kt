@@ -42,6 +42,8 @@ enum class Mount(val label: Int) { CAMERA(R.string.mount_camera), BAR_START(R.st
 /** 상단바에 놓은 링의 가운데. CAMERA 에서는 안 쓴다 */
 enum class Inside(val label: Int) { NONE(R.string.inside_none), BATTERY(R.string.inside_battery), LINK(R.string.inside_link) }
 enum class BarShape(val label: Int) { PILL(R.string.bar_shape_pill), BOX(R.string.bar_shape_box), BARE(R.string.bar_shape_bare) }
+/** SHORT 는 구멍을 한가운데 두고 양옆에 그림 하나, 값 하나. LONG 은 0.4 까지의 배치(오른쪽에 긴 글) */
+enum class BarLength(val label: Int) { SHORT(R.string.bar_length_short), LONG(R.string.bar_length_long) }
 /** 카드가 열리는 자리: 링을 덮고, 링 아래로 띄우고, 화면 아래 엄지 가까이 */
 enum class CardPlace(val label: Int) { OVER_RING(R.string.card_place_over), UNDER_RING(R.string.card_place_under), BOTTOM(R.string.card_place_bottom) }
 
@@ -124,8 +126,9 @@ class Prefs(context: Context, private val home: Boolean = false, private val tal
         set(v) = sp.edit().putStringSet("app_colors", v.map { "${it.key}=${it.value}" }.toSet()).apply()
     var matchBackdrop by Bool("match_backdrop", false)   // 링 색을 뒤 배경에 맞추기
     var barShape by Enum("bar_shape", BarShape.PILL, BarShape.entries)
+    var barLength by Enum("bar_length", BarLength.SHORT, BarLength.entries)
     var cardPlace by Enum("card_place", CardPlace.OVER_RING, CardPlace.entries)
-    var barWave by Bool("bar_wave", false)            // 재생 중 움직이는 표시
+    var barWave by Bool("bar_wave", false)            // 재생 중 움직이는 표시. LONG 에서만 듣는다(SHORT 에는 늘 있다)
     var barRecording by Bool("bar_recording", false)  // 화면 녹화 중 표시
     var tap by Enum("tap", Tap.NONE, Tap.entries)
     var mount by Enum("mount", Mount.CAMERA, Mount.entries)

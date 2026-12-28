@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Person
 import android.app.RemoteInput
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -27,6 +28,7 @@ import app.punchring.model.Live
 import app.punchring.model.Live.Ongoing.Kind
 import app.punchring.model.LiveButton
 import app.punchring.model.Prefs
+import app.punchring.ui.BarView
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,9 +45,13 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowNotificationListenerService
+import org.robolectric.shadows.ShadowWindowManagerImpl
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 
 /** 전화·길 안내·배달·내려받기. 알림을 올리고 바뀌고 지우는 것부터 바에 나오는 값까지 */
@@ -301,13 +307,30 @@ class OngoingTest {
         screen(true, true); assertEquals("앱이 공개로 정함", "0 m", job().brief); assertEquals("잠금을 풀어야 하는 단추", emptyList<LiveButton>(), job().buttons)
     }
 
+    /** 화면을 켠 채 잠기거나 풀리는 것. 방송 없이 창만 바뀐다 */
+    private fun lockOnly(on: Boolean) {
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(on)
+        ring.get().onAccessibilityEvent(android.view.accessibility.AccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED).apply { packageName = "com.android.systemui"; className = "android.widget.FrameLayout" })
+    }
+
     @Test fun lockedWithScreenOn() {
         start(); maps(); assertEquals("0 m", job().brief)
-        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
-        val event = android.view.accessibility.AccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED).apply { packageName = "com.android.systemui"; className = "android.widget.FrameLayout" }
-        ring.get().onAccessibilityEvent(event); idle(); assertEquals("화면이 꺼지지 않고 잠겨도", "", job().run { brief + title + arrival })
-        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(false)
-        ring.get().onAccessibilityEvent(event); idle(); assertEquals("0 m", job().brief)
+        lockOnly(true); idle(); assertEquals("화면이 꺼지지 않고 잠겨도", "", job().run { brief + title + arrival })
+        lockOnly(false); idle(); assertEquals("0 m", job().brief)
+    }
+
+    /** 잠금 화면에서 숨기기로 한 거리는 알약이 줄어드는 움직임도 없이 그 자리에서 사라진다. 펼쳐 놓았던 카드도 */
+    @Test fun secretIsGoneTheMomentItLocks() {
+        ShadowChoreographer.setPaused(true); ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        fun frames(n: Int) = repeat(n) { idle(16) }
+        start(); frames(30)
+        val bar = Shadow.extract<ShadowWindowManagerImpl>(ring.get().getSystemService(Context.WINDOW_SERVICE)).views[1] as BarView
+        for (open in listOf(false, true)) {
+            val key = post("dialer", importance = NotificationManager.IMPORTANCE_HIGH) { setStyle(Notification.CallStyle.forIncomingCall(mom, go("거절"), go("받기"))); setFullScreenIntent(go("화면"), true); setVisibility(Notification.VISIBILITY_SECRET) }
+            frames(40); assertTrue(bar.isShown); if (open) { bar.expand(); frames(40); assertTrue(bar.expanded) }
+            lockOnly(true); assertFalse("펼침 $open: 줄어드는 알약에 이름이 비친다", bar.isShown || bar.leaving)
+            lockOnly(false); frames(40); assertTrue("풀면 되살아난다", bar.isShown); gone(key); frames(40); assertFalse(bar.isShown)
+        }
     }
 
     @Test fun lockedCallHidesOnlyWho() {

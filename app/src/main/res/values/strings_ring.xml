@@ -67,6 +67,8 @@
     <string name="bar_shape_pill">알약</string>
     <string name="bar_shape_box">둥근 네모</string>
     <string name="bar_shape_bare">바탕 없이</string>
+    <string name="bar_length_short">짧게</string>
+    <string name="bar_length_long">길게</string>
     <string name="card_place_over">링 자리에서</string>
     <string name="card_place_under">링 아래</string>
     <string name="card_place_bottom">화면 아래쪽</string>
@@ -135,6 +137,11 @@
     <string name="bar_count">%1$d개 중 %2$d번째</string>
     <string name="bar_step">다음 거리</string>
     <string name="bar_say">%1$s, %2$s. 누르면 펼쳐요</string>
+    <!-- 짧은 알약에 들어가게 줄인 말(보통 크기로 44dp 안) -->
+    <string name="bar_brief_done">시간 끝</string>
+    <string name="bar_brief_charging">충전 중</string>
+    <string name="bar_brief_call_in">전화</string>
+    <string name="bar_brief_call_on">통화 중</string>
     <!-- 쌓인 알림 카드 -->
     <string name="facts_title">내 폰</string>
     <string name="shelf_title">쌓인 알림</string>

@@ -464,6 +464,11 @@ class ScreenShots {
     @Test fun barLooks() {
         val a = page(Page.TELL, "ko-rKR-$phone-notnight")
         tap(a, s(R.string.set_bar_shape)); dialog.listView.let { it.performItemClick(it, 2, 2) }; idle(); assertEquals(BarShape.BARE, Prefs(app).barShape)
+        // 재생 중 표시는 늘 나오는 짧은 바에서는 고를 것이 없다
+        fun wave() = texts(a).first { it.text.startsWith(s(R.string.set_bar_wave)) }.isEnabled
+        assertEquals(BarLength.SHORT, Prefs(app).barLength); assertFalse(wave())
+        tap(a, s(R.string.set_bar_length)); dialog.listView.let { it.performItemClick(it, 1, 1) }; idle(); assertEquals(BarLength.LONG, Prefs(app).barLength); assertTrue(wave())
+        Prefs(app).bar = false; idle(); assertFalse(wave()); Prefs(app).bar = true; idle(); assertTrue(wave())
         tap(a, s(R.string.set_card_place)); dialog.listView.let { it.performItemClick(it, 1, 1) }; idle(); assertEquals(CardPlace.UNDER_RING, Prefs(app).cardPlace)
     }
 

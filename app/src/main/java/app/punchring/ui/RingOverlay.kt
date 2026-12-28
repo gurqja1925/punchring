@@ -28,6 +28,7 @@ import android.view.WindowManager.LayoutParams
 import app.punchring.R
 import app.punchring.core.PhoneFacts
 import app.punchring.core.Quick
+import app.punchring.model.BarLength
 import app.punchring.model.Blip
 import app.punchring.model.Hub
 import app.punchring.model.Live
@@ -109,7 +110,7 @@ class RingOverlay(private val service: AccessibilityService) {
     }
 
     /** 읽던 카드와 목록을 바로 접는다 */
-    fun fold() = bar.collapse(now = true)
+    fun fold() { bar.collapse(now = true); bar.settle() }
 
     /** 회전·접기·펼치기 뒤 위치 다시 잡기 */
     fun relayout() {
@@ -145,7 +146,7 @@ class RingOverlay(private val service: AccessibilityService) {
         val body = hole / 2 + thick
         placeSide(at, look, body)
         val nav = service.resources.getIdentifier("navigation_bar_height", "dimen", "android").let { if (it > 0) service.resources.getDimension(it) else 24 * d }
-        bar.dress(prefs.barShape, prefs.cardPlace, prefs.barWave, prefs.textColor)
+        bar.dress(prefs.barShape, prefs.cardPlace, prefs.barLength == BarLength.SHORT, prefs.barWave, prefs.textColor)
         bar.place(cx, cy, body, panel.width.toInt(), panel.height.toInt(), nav, when (mount) { Mount.CAMERA -> 0; Mount.BAR_START -> -1; Mount.BAR_END -> 1 }, at.lens, at.up)
         sideTexts()
         panes.forEach(::apply)
@@ -182,6 +183,7 @@ class RingOverlay(private val service: AccessibilityService) {
     fun release() {
         if (panes.isEmpty()) return
         Hub.remove(hub)
+        bar.settle()      // 자라던 알약이 새로 붙인 바의 창을 건드리지 않게
         swapping = false
         ring.removeCallbacks(settle)
         side.removeCallbacks(everySecond)
@@ -338,14 +340,17 @@ class RingOverlay(private val service: AccessibilityService) {
         val (sx, sy) = if (prefs.antiBurn) drift(System.currentTimeMillis() / DRIFT_MS, 2) else STAY
         side.drift(sx, sy)
         bar.lively = ring.lively
-        side.showSides = !bar.showing
+        side.showSides = !bar.showing && !bar.leaving
         at?.run { val low = side.depth(); side.showBelow = !if (up) bar.covers(cy - low, cy) else bar.covers(cy, cy + low) }
         side.visibility = vis(on && (side.dropping || side.hasText))
-        bar.visibility = vis(on && bar.showing)
+        bar.visibility = vis(on && (bar.showing || bar.leaving))
         ring.visibility = vis(on)
         // 눌러도 할 일이 없으면 아래 앱이 눌리게 비켜 준다
-        val p = panes[2]
-        val idle = !bar.showing && prefs.longPress == LongPress.NONE && prefs.tap == Tap.NONE && Hub.state.timer?.ringing != true
+        stepAside(panes[1], bar.leaving)
+        stepAside(panes[2], !bar.showing && prefs.longPress == LongPress.NONE && prefs.tap == Tap.NONE && Hub.state.timer?.ringing != true)
+    }
+
+    private fun stepAside(p: Pane, idle: Boolean) {
         val flags = if (idle) p.params.flags or LayoutParams.FLAG_NOT_TOUCHABLE else p.params.flags and LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         if (flags != p.params.flags) { p.params.flags = flags; apply(p) }
     }
@@ -354,9 +359,10 @@ class RingOverlay(private val service: AccessibilityService) {
 
     private fun onBarWindow(r: Rect) {
         val p = panes.getOrNull(1) ?: return
-        if (p.params.x == r.left && p.params.y == r.top && p.params.width == r.width() && p.params.height == r.height()) return
-        p.params.apply { x = r.left; y = r.top; width = r.width().coerceAtLeast(1); height = r.height().coerceAtLeast(1) }
-        apply(p)
+        if (p.params.x != r.left || p.params.y != r.top || p.params.width != r.width() || p.params.height != r.height()) {
+            p.params.apply { x = r.left; y = r.top; width = r.width().coerceAtLeast(1); height = r.height().coerceAtLeast(1) }
+            apply(p)
+        }
         sync()
     }
 

@@ -120,6 +120,7 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
             wasShut = shut
             if (shut) { LiveCenter.noticesGone(); overlay?.fold() }
             NoticeService.instance?.readRunning()
+            if (shut) overlay?.fold()        // 방금 빠진 전화의 이름이 줄어드는 알약에 비치지 않게
         }
         return locked
     }

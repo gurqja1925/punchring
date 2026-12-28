@@ -1,5 +1,6 @@
 package app.punchring.core
 
+import app.punchring.model.BarLength
 import app.punchring.model.Fit
 import app.punchring.model.Mount
 import app.punchring.model.Prefs
@@ -56,13 +57,15 @@ class SettingsFileTest {
             one("\"timer_minutes\":0"), one("\"timer_minutes\":99999999999"), one("\"ring_color\":4294967296"), one("\"thick_main\":0"), one("\"dx_cover\":-2001"), one("\"dy_main_bar\":301"), one("\"grow_cover\":-151"), one("\"thick_main_home\":41"),
             one("\"style\":\"없는모양\""), one("\"left\":\"\""),
             one("\"left\":\"CLOCK,없는것\""), one("\"left\":\"CLOCK,\""), one("\"left\":\"CLOCK, DATE\""), one("\"right\":\"CLOCK,CLOCK\""), one("\"below\":\"CLOCK,DATE,VPN,HEAT,ALARM\""), one("\"below\":[\"CLOCK\"]"),
+            one("\"bar_length\":\"MIDDLE\""), one("\"bar_length\":true"), one("\"bar_length_home\":\"LONG\""),
             one("\"mount\":\"BAR\""), one("\"tap_home\":\"NONE\""), one("\"thick_main_bar\":0"), one("\"left_tall_home\":\"CLOCK\""),
             one("\"hidden_apps\":\"a\""), one("\"hidden_apps\":[1]"), one("\"hidden_apps\":[[]]"), one("\"app_colors\":[\"a.b\"]"),
             one("\"my_text\":\"${"가".repeat(21)}\""), one("\"day_name\":\"${"가".repeat(11)}\""), one("\"long_press_app\":\"${"a".repeat(256)}\""),
             one("\"hidden_apps\":[\"${"a".repeat(256)}\"]"), one("\"app_colors\":[\"${"a".repeat(256)}=1\"]"),
         )
         for (text in bad) { assertFalse(text.take(80), SettingsFile.load(app, text)); assertEquals(text.take(80), before, prefs.sp.all) }
-        assertTrue(SettingsFile.load(app, one("\"timer_minutes\":3")))
+        assertTrue(SettingsFile.load(app, one("\"timer_minutes\":3"))); assertEquals("0.4 의 파일은 짧은 알약이 된다", BarLength.SHORT, prefs.barLength)
+        assertTrue(SettingsFile.load(app, one("\"bar_length\":\"LONG\""))); assertEquals(BarLength.LONG, prefs.barLength)
         assertTrue(SettingsFile.load(app, one("\"below_home_tall\":\"CLOCK,DATE,VPN,HEAT\",\"tap\":\"PHONE\",\"inside_tall\":\"LINK\",\"dx_main_bar_tall\":-9")))
         // 설정 화면의 눈금 끝: 구멍을 못 찾은 3120px 폰을 눕혔을 때
         assertTrue(SettingsFile.load(app, one("\"dx_cover\":-1560,\"dy_cover\":200,\"grow_cover\":80,\"thick_cover\":30,\"dx_main_bar\":1184,\"grow_main_bar\":-100")))

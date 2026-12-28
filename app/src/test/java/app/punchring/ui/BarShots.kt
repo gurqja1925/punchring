@@ -130,12 +130,37 @@ abstract class Rig {
     protected fun delivery() = Live.Ongoing("food", Live.Ongoing.Kind.TRACK, "food", "새참배달", app(0xFFB5482E.toInt(), app.punchring.R.drawable.ic_timer), null, "12분", "라이더가 달빛분식에서 출발했어요", "김밥 두 줄, 떡볶이", "오후 7:05 도착 예정", 65, apps("위치 보기", "라이더에게 전화"))
     protected fun download(percent: Int = 37) = Live.Ongoing("file", Live.Ongoing.Kind.TASK, "files", "파일함", app(0xFF7A5AD6.toInt(), app.punchring.R.drawable.ic_up), null, "", "제주도 가족사진.zip", "${percent * 3}MB / 300MB", "", percent, apps("일시정지", "취소"))
 
+    /** 바의 안쪽 값 */
+    protected fun <T> inner(name: String): T = org.robolectric.util.ReflectionHelpers.getField(bar, name)
+
+    /** 짧은 알약: 구멍이 한가운데고, 한쪽이 60dp 를 안 넘고, 그림과 값이 링과 둥근 끝 사이에 겹치지 않고 든다 */
+    protected fun balanced(what: String) {
+        val d = service.resources.displayMetrics.density; val p = bar.layoutParams as WindowManager.LayoutParams
+        val cx = inner<Float>("cx") - p.x; val ring = inner<Float>("ring"); val left = cx; val right = p.width - cx
+        // 바탕이 없으면 그림 바깥의 빈 데로 창을 늘이지 않는다
+        if (inner<BarShape>("shape") == BarShape.BARE) assertTrue("$what 왼쪽 ${(left - ring) / d}dp", left - ring <= 41 * d) else assertEquals("$what 좌우 폭", left, right, 1f)
+        assertTrue("$what 한쪽 ${(right - ring) / d}dp", right - ring <= 60 * d + 1 && right - ring >= 32 * d)
+        assertEquals("$what 다 나왔다", 1f, inner<View>("pillIcon").alpha, 0f)
+        fun span(name: String) = (inner<View>(name).layoutParams as android.view.ViewGroup.MarginLayoutParams).let { it.leftMargin.toFloat() to it.leftMargin + it.width.toFloat() }
+        val (a, b) = span("pillIcon")
+        assertTrue("$what 그림 $a..$b, 구멍 $cx", b > a && a >= 9 * d && b <= cx - ring - 4 * d)
+        assertTrue("$what 값이 하나", (inner<View>("pillText").layoutParams.width > 0) != (inner<View>("beat").layoutParams.width > 0))
+        for (name in listOf("pillText", "beat")) span(name).let { (a, b) -> assertTrue("$what $name $a..$b, 구멍 $cx, 창 ${p.width}", a == b || a >= cx + ring + 5 * d && b <= p.width - 9 * d) }
+    }
+
+    /** 진짜 폰처럼 16ms 마다 한 장. 도구는 움직임을 한 번에 끝까지 돌린다 */
+    protected fun realFrames() { org.robolectric.shadows.ShadowChoreographer.setPaused(true); org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16)) }
+
+    /** 폰의 애니메이션을 끈 것처럼 바로 바뀌게. 시험마다 저절로 돌아온다 */
+    protected fun still() { org.robolectric.util.ReflectionHelpers.callStaticMethod<Any?>(android.animation.ValueAnimator::class.java, "setDurationScale", org.robolectric.util.ReflectionHelpers.ClassParameter.from(Float::class.javaPrimitiveType, 0f)) }
+
     /** 그 자리(left·right·below)에 실제로 그려지는 글 */
     protected fun seen(row: String, side: View = windows()[0]): List<String> = org.robolectric.util.ReflectionHelpers.getField<List<Any>>(org.robolectric.util.ReflectionHelpers.getField<Any>(side, row), "pieces")
         .map { p -> org.robolectric.util.ReflectionHelpers.getField<String>(p, "text").ifEmpty { "*" } }
 
     protected val bar get() = windows()[1] as BarView
     protected val ring get() = windows()[2] as RingView
+    protected val side get() = windows()[0] as SideView
 
     protected fun touch(action: Int, x: Float, y: Float, v: View = bar) {
         val e = android.view.MotionEvent.obtain(0, SystemClock.uptimeMillis(), action, x, y, 0)
@@ -509,8 +534,7 @@ class BarShots : Rig() {
 
     /** 홈과 앱의 모습이 다르면 흐려졌다 바뀌고, 나누지 않았으면 아무 일도 없다 */
     @Test fun homeAndApp() {
-        // 시험 도구는 움직임을 한 번에 끝까지 돌린다. 여기서는 진짜처럼 16ms 마다 한 장
-        org.robolectric.shadows.ShadowChoreographer.setPaused(true); org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        realFrames()
         overlay.show(); idle(500)
         val x = (ring.layoutParams as WindowManager.LayoutParams).x
         Hub.update { it.copy(home = true) }; idle(500)
@@ -627,6 +651,8 @@ class BarShots : Rig() {
 
     @Test fun livePills() {
         overlay.show()
+        Prefs(service).barLength = BarLength.LONG
+        still()     // 자라는 동안 통화 시간이 흐르지 않게
         val want = mapOf("call-in" to "한지우", "call-in-hidden" to "전화가 왔어요", "call-on" to "3:12", "call-on-hour" to "1:02:05", "call-on-no-time" to "통화 중", "call-on-hidden" to "3:12", "call-on-bare" to "영상 통화 중",
             "route" to "300 m", "route-hidden" to "산책지도", "track" to "12분", "track-title" to "라이더가 달빛분식에서 출발했어요", "task" to "37%", "task-hidden" to "37%")
         val shots = lives().mapIndexed { i, (name, x) -> put(x); want[name]?.let { assertEquals(name, it, words("pillText")) }; inside(name); snap(56, light = i % 2 == 0) }
@@ -763,5 +789,219 @@ class BarShots : Rig() {
         put(ringingCall("")); assertEquals("전화, 전화가 왔어요. 누르면 펼쳐요", bar.contentDescription)
         put(delivery()); assertEquals("새참배달, 라이더가 달빛분식에서 출발했어요, 김밥 두 줄, 떡볶이, 오후 7:05 도착 예정, 12분", view("card").contentDescription)
         put(download()); assertEquals("파일함, 제주도 가족사진.zip, 111MB / 300MB, 37%", view("card").contentDescription)
+    }
+
+    // ── 0.5: 짧은 알약 ──
+
+    /** 알약에 뜨는 거리 모두 */
+    private fun briefs(): List<Pair<String, Live>> = listOf(
+        "music" to music(), "music-off" to music(false), "notice" to notice(), "notice-long" to notice().copy(title = "김수한무거북이와두루미"), "notice-four" to notice().copy(title = "선우은숙"),
+        "timer" to Live.Timer(endsAt = now + 161_000, totalMs = 180_000), "timer-paused" to Live.Timer(endsAt = 0, totalMs = 180_000, pausedLeft = 161_000), "timer-day" to Live.Timer(endsAt = now + 86_300_000, totalMs = 86_400_000), "timer-end" to Live.Timer(endsAt = now, totalMs = 1000, ringing = true),
+        "record" to Live.Recording(startedAt = now - 83_000), "charge" to Live.Charging(watts = 25f, minutesToFull = 42), "charge-slow" to Live.Charging(watts = 7.5f, minutesToFull = 42), "charge-unknown" to Live.Charging(watts = 0f, minutesToFull = -1), "low" to Live.LowBattery(percent = 15), "low-one" to Live.LowBattery(percent = 5),
+    ) + lives() + listOf("route-km" to route().copy(brief = "12.4 km"), "track-percent" to delivery().copy(brief = ""), "task-one" to download(3),
+        "notice-number" to notice().copy(title = "3월 정산 내역을 보냈습니다"), "call-number" to ringingCall("010-1234-5678"))
+
+    /** 거리마다 오른쪽에 나오는 것. "~" 는 오르내리는 막대 */
+    @Test fun shortPills() {
+        overlay.show(); still()
+        val want = mapOf("music" to "~", "music-off" to "~", "notice" to "민지", "timer" to "2:41", "timer-paused" to "2:41", "timer-end" to "시간 끝", "record" to "1:23", "charge" to "25W", "charge-unknown" to "충전 중", "low" to "15%", "call-in" to "한지우", "call-in-hidden" to "전화", "call-on" to "3:12", "call-on-hour" to "1:02:05", "call-on-no-time" to "통화 중", "call-on-bare" to "통화 중",
+            "route" to "300 m", "route-hidden" to "산책지도", "track" to "12분", "track-percent" to "65%", "track-title" to "라이더가 달빛분식에서 출발했어요", "task" to "37%", "task-hidden" to "37%", "task-end" to "100%")
+        val cut = setOf("notice-long", "call-in-video", "route-long", "track-title", "notice-number", "call-number")
+        for (shape in BarShape.entries) {
+            Prefs(service).barShape = shape; idle()
+            val shots = briefs().mapIndexed { i, (name, x) ->
+                put(x); balanced("$shape $name"); inside(name)
+                val text = view("pillText") as android.widget.TextView
+                want[name]?.let { assertEquals(name, it, if (text.width == 0) "~" else words("pillText")) }
+                if (text.width > 0) assertEquals("$name 줄임표 ${text.paint.measureText(text.text.toString())} / ${text.width}", name in cut, text.paint.measureText(text.text.toString()) > text.width + 0.5f)
+                assertTrue("$name 글자 ${text.textSize}", text.textSize >= 11 * service.resources.displayMetrics.density)
+                snap(56, light = i % 2 == 0)
+            }
+            sheet(shots, 4, if (shape == BarShape.PILL) "short-1-pills" else "short-1-pills-${shape.name.lowercase()}")
+        }
+        // 줄여 쓴 말도 읽어 줄 때는 다 읽는다
+        put(ringingCall("")); assertEquals("전화, 전화가 왔어요. 누르면 펼쳐요", bar.contentDescription)
+        put(Live.LowBattery(percent = 15)); assertEquals("배터리, 15% 남음. 누르면 펼쳐요", bar.contentDescription)
+        put(delivery().copy(brief = "")); assertEquals("새참배달, 라이더가 달빛분식에서 출발했어요, 65%. 누르면 펼쳐요", bar.contentDescription)
+        put(music()); assertEquals("음악, 밤편지. 누르면 펼쳐요", bar.contentDescription)
+        for (lang in listOf("ko", "en")) for (id in listOf(app.punchring.R.string.bar_brief_done, app.punchring.R.string.bar_brief_charging, app.punchring.R.string.bar_brief_call_in, app.punchring.R.string.bar_brief_call_on)) {
+            val c = service.createConfigurationContext(android.content.res.Configuration(service.resources.configuration).apply { setLocale(java.util.Locale.forLanguageTag(lang)) })
+            val w = (view("pillText") as android.widget.TextView).run { paint.textSize = 13 * resources.displayMetrics.density; paint.measureText(c.getString(id)) / resources.displayMetrics.density }
+            assertTrue("${c.getString(id)} 가 보통 크기로 들어간다: $w", w <= 44)
+        }
+        for (on in listOf(true, false)) { Prefs(service).barWave = on; idle(); assertTrue("막대는 스위치와 상관없다", view("beat").layoutParams.width > 0) }
+    }
+
+    /** 긴 알약은 0.4 그대로다. 숫자는 0.4 에서 잰 것: 구멍에서 왼쪽 끝, 오른쪽 끝까지(px). 상단바 자리의 시각은 자릿수로 폭이 달라져 12:34 로 둔다 */
+    @Test fun longStays() {
+        Prefs(service).barLength = BarLength.LONG; overlay.show(); still()
+        val was = listOf(
+            "CAMERA: music 139 189, notice 139 158, notice-long 139 401, timer 139 162, timer-end 139 197, charge 139 164, charge-unknown 139 197, low 139 229, call-in-hidden 139 290, call-on-bare 139 267, route 139 191, track-title 139 401, track-percent 139 401, task 139 159",
+            "CAMERA~: music 139 249",
+            "BAR_START: music 39 353, notice 39 322, notice-long 39 601, timer 39 326, timer-end 39 361, charge 39 328, charge-unknown 39 361, low 39 393, call-in-hidden 39 454, call-on-bare 39 431, route 39 355, track-title 39 733, track-percent 39 733, task 39 323",
+            "BAR_START~: music 39 413",
+            "BAR_END: music 342 39, notice 311 39, notice-long 590 39, timer 315 39, timer-end 350 39, charge 317 39, charge-unknown 350 39, low 382 39, call-in-hidden 443 39, call-on-bare 420 39, route 344 39, track-title 722 39, track-percent 722 39, task 312 39",
+            "BAR_END~: music 402 39",
+        )
+        val got = Mount.entries.flatMap { mount -> listOf(false, true).map { wave ->
+            Prefs(service).apply { this.mount = mount; barWave = wave }; idle()
+            "$mount${if (wave) "~" else ""}: " + (if (wave) listOf("music") else listOf("music", "notice", "notice-long", "timer", "timer-end", "charge", "charge-unknown", "low", "call-in-hidden", "call-on-bare", "route", "track-title", "track-percent", "task")).joinToString { name ->
+                put(briefs().toMap()[name]!!); if (mount != Mount.CAMERA) bar.clock = "12:34"; val cx = Math.round(inner<Float>("cx"))
+                (bar.layoutParams as WindowManager.LayoutParams).run { "$name ${cx - x} ${x + width - cx}" }
+            }
+        } }
+        assertEquals(was.joinToString("\n"), got.joinToString("\n"))
+        put(Live.LowBattery(percent = 15)); assertEquals("15% 남음", words("pillText")); put(briefs().toMap()["track-percent"]!!); assertEquals("라이더가 달빛분식에서 출발했어요", words("pillText"))
+    }
+
+    // ── 자라고 줄기 ──
+
+    private val pane get() = bar.layoutParams as WindowManager.LayoutParams
+    private val passes get() = pane.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
+    private class Frame(val pill: android.graphics.RectF, val window: android.graphics.Rect, val shot: Bitmap?)
+    /** realFrames 에서는 시계를 조금씩 옮겨야 다음 장이 온다 */
+    private fun play(ms: Int) = repeat(ms / 16 + 1) { idle(16) }
+    /** [ms] 동안 16ms 마다 한 장씩. 장마다 알약이 창 안에 있고 구멍에서 좌우가 같은지 본다 */
+    private fun film(ms: Int, shoot: Boolean = false, even: Boolean = true): List<Frame> = (0 until ms / 16).map {
+        val pill = android.graphics.RectF(inner<android.graphics.RectF>("pill")); val cx = inner<Float>("cx")
+        val w = pane.run { android.graphics.Rect(x, y, x + width, y + height) }
+        if (!pill.isEmpty) assertTrue("$it 장째 알약 $pill 이 창 $w 밖", android.graphics.RectF(w).apply { inset(-0.5f, -0.5f) }.contains(pill))
+        if (even && !pill.isEmpty) assertEquals("$it 장째 좌우", cx - pill.left, pill.right - cx, 0.1f)
+        val f = Frame(pill, w, if (shoot) snap(56, light = true) else null)
+        idle(16); f
+    }
+    private fun List<Frame>.widths() = map { it.pill.width() }
+
+    /** 구멍에서 좌우로 같이 자라 살짝 튕기고, 0.4초 안에 멎고, 없어질 때는 구멍으로 줄어든다 */
+    @Test fun growsFromHole() {
+        val d = service.resources.displayMetrics.density
+        realFrames(); overlay.show(); play(500)
+        val ring = 2 * inner<Float>("ring")
+        Hub.setLive(listOf(notice()))
+        assertEquals("링 뒤에서 시작한다", ring, inner<android.graphics.RectF>("pill").width(), 1f)
+        val grow = film(480, shoot = true); val full = inner<android.graphics.RectF>("pillBox").width()
+        val w = grow.widths()
+        assertTrue("도중이 보인다 $w", w.count { it > ring + 1 && it < full - 1 } >= 6)
+        assertTrue("살짝 튕긴다 ${w.max()} / $full", w.max() > full + 1 && w.max() < full + 8 * d)
+        assertEquals("0.4초 뒤에는 멎어 있다", full, w[25], 0f)
+        for (f in grow) assertTrue("창이 다 자란 알약보다 넓지 않다 ${f.window}", f.window.width() <= full + 8 * d && f.window.height() <= inner<android.graphics.RectF>("pillBox").height() + 2 * d)
+        assertEquals("멎으면 창은 알약만 하다", full, pane.width.toFloat(), 2f)
+        // 이름이 길어지면 이어서 넓어진다
+        val was = pane.width
+        Hub.setLive(listOf(notice().copy(title = "김수한무거북이와두루미")))
+        val wide = film(480, shoot = true); val next = wide.widths()
+        assertEquals("보던 폭에서 이어진다", full, next[0], 0f); assertTrue(next.last() > was + 10 * d)
+        assertTrue("뚝 끊기지 않는다 $next", next.zipWithNext { a, b -> kotlin.math.abs(b - a) }.max() < 10 * d)
+        // 줄어드는 동안 누름은 아래 앱으로 간다
+        assertFalse(passes)
+        Hub.setLive(emptyList())
+        assertTrue("벌써 비켜 준다", passes); assertTrue(bar.isShown); assertFalse(bar.showing)
+        bar.performClick(); assertFalse("사라지는 알약은 안 펼쳐진다", bar.expanded)
+        assertFalse("옆 글자가 줄어드는 알약과 겹친다", side.showSides)
+        val leave = film(240, shoot = true); val out = leave.widths().filter { it > 0 }
+        assertTrue("다 줄어들면 옆 글자가 돌아온다", side.showSides)
+        assertTrue("줄기만 한다 $out", out.zipWithNext { a, b -> b <= a }.all { it } && out.last() < ring + 20 * d)
+        assertFalse(bar.isShown); assertFalse(passes); assertEquals("창도 치운다", 1, pane.width)
+        sheet(listOf(0, 3, 5, 7, 9, 13, 16, 24).map { grow[it].shot!! } + listOf(0, 3, 5, 7, 9, 13, 16, 24).map { wide[it].shot!! } + listOf(0, 3, 5, 6, 7, 8, 9, 12).map { leave[it].shot!! }, 4, "short-2-motion")
+    }
+
+    /** 자라거나 줄어드는 도중에 일어나는 일: 새 거리, 누르기, 숨기, 잠금, 자리 옮기기 */
+    @Test fun midway() {
+        val d = service.resources.displayMetrics.density
+        realFrames(); overlay.show(); play(500)
+        fun pill() = inner<android.graphics.RectF>("pill")
+        fun rest(what: String) { assertEquals(what, inner<android.graphics.RectF>("pillBox"), pill()); assertNull(what, inner<Any?>("grow")); assertEquals(what, pill().width(), pane.width.toFloat(), 2f); assertFalse(what, passes) }
+        // 줄어드는 도중 새 거리가 오면 그 폭에서 다시 자란다
+        Hub.setLive(listOf(notice())); play(500); rest("다 자람"); Hub.setLive(emptyList()); play(80)
+        val half = pill().width(); assertTrue(half < pane.width - 2 * d)
+        Hub.setLive(listOf(music())); assertEquals(half, pill().width(), 0f); assertFalse("다시 눌린다", passes); play(480); rest("다시 자람")
+        // 자라는 도중 펼치면 그 모습에서 이어진다
+        Hub.setLive(emptyList()); play(500); Hub.setLive(listOf(notice())); play(64); val young = pill().width(); assertTrue(young < inner<android.graphics.RectF>("pillBox").width() - 10 * d)
+        bar.expand(); assertEquals("뚝 커지지 않는다", young, pill().width(), 0f)
+        assertTrue(film(480, even = false).widths().zipWithNext { a, b -> b - a }.max() < 20 * d); assertTrue(bar.expanded); bar.collapse(); play(500); rest("펼쳤다 접음")
+        // 자라는 도중 누르면 펼쳐진다
+        Hub.setLive(emptyList()); play(500); Hub.setLive(listOf(notice())); play(64); lay()
+        touch(0, pane.width / 2f, 40f); touch(1, pane.width / 2f, 40f); play(500); assertTrue(bar.expanded); bar.collapse(); play(800); rest("접음")
+        // 읽던 알림을 접으면 카드가 알약으로, 알약이 구멍으로. 그동안 카드만 한 창이 터치를 막지 않는다
+        bar.expand(); play(500); Hub.setLive(emptyList()); idle(); assertTrue(bar.expanded); bar.collapse()
+        var seen = false; repeat(40) { if (bar.leaving) { seen = true; assertTrue(passes) }; idle(16) }
+        assertTrue(seen); assertFalse(bar.isShown || bar.leaving || passes)
+        // 숨기거나 잠그면 바로 끝난다. 다시 나오면 다 자란 채다
+        Hub.setLive(listOf(notice())); play(48); overlay.setHidden(true); assertNull(inner<Any?>("grow")); assertFalse(bar.isShown); overlay.setHidden(false); idle(16); assertTrue(bar.isShown); rest("숨었다 나옴")
+        Hub.setLive(emptyList()); play(48); assertTrue(bar.leaving); overlay.setHidden(true); assertFalse(bar.leaving); overlay.setHidden(false); idle(16); assertFalse(bar.isShown)
+        Hub.setLive(listOf(notice())); play(500); Hub.setLive(emptyList()); overlay.fold(); assertFalse("잠기면 이름이 남지 않는다", bar.isShown || bar.leaving)
+        // 자리가 바뀌면 옛 자리에서 미끄러지지 않는다
+        Hub.setLive(listOf(notice())); play(48); Prefs(service).setFit("cover", Fit(60, 20, 6, 9)); idle(16); rest("자리 옮김"); balanced("자리 옮김")
+        Prefs(service).setFit("cover", Fit(50, 20, 6, 9)); idle(16); rest("멈춰 있다 옮김"); balanced("멈춰 있다 옮김")
+        // 길이를 바꿔도, 떼어도 남는 움직임이 없다
+        Hub.setLive(listOf(music())); play(48); Prefs(service).barLength = BarLength.LONG; idle(16); rest("긴 알약")
+        Prefs(service).barLength = BarLength.SHORT; idle(16); balanced("도로 짧게")
+        Hub.setLive(listOf(notice())); play(48); val old = bar; overlay.release(); assertNull(org.robolectric.util.ReflectionHelpers.getField<Any?>(old, "grow")); overlay.show(); play(500); rest("다시 붙임")
+    }
+
+    /** 한쪽에 모으는 자리, 바탕 없는 바, 자라는 도중의 누름을 그림으로도 남긴다. 모아 놓은 자리에서는 그림이 글 위를 지나가지 않는다 */
+    @Test fun growsElsewhere() {
+        realFrames(); overlay.show(); play(500)
+        val at = listOf(0, 3, 5, 7, 9, 13, 16, 24); val rows = ArrayList<Bitmap>()
+        fun film(what: String) { val shots = ArrayList<Bitmap>(); repeat(30) { i ->
+            shots += snap(56, light = true)
+            val icon = view("pillIcon"); val text = view("pillText")
+            if (!inner<Boolean>("split") && icon.alpha > 0) assertTrue("$what $i 장째 그림 ${icon.x}..${icon.x + icon.width}, 글 ${text.x}", icon.x + icon.width <= text.x)
+            idle(16)
+        }; rows += at.map { shots[it] } }
+        fun next(x: Live) { Hub.setLive(emptyList()); play(500); Hub.setLive(listOf(x)) }
+        next(notice()); film("가운데")
+        Prefs(service).setFit("cover", Fit(400, 20, 6, 9)); play(100); next(notice().copy(title = "선우은숙")); assertFalse(inner("split")); film("화면 오른쪽 끝")
+        Prefs(service).setFit("cover", Fit(0, 20, 6, 9)); Prefs(service).mount = Mount.BAR_END; play(100); next(notice().copy(title = "선우은숙")); film("상단바 오른쪽 끝")
+        Prefs(service).mount = Mount.CAMERA; Prefs(service).barShape = BarShape.BARE; play(100); next(notice()); film("바탕 없이")
+        Hub.setLive(emptyList()); assertFalse(side.showSides); film(240, shoot = true, even = false).let { f -> rows += listOf(0, 2, 4, 5, 6, 8, 10, 14).map { f[it].shot!! } }
+        sheet(rows, 8, "short-2-motion-more")
+        Prefs(service).barShape = BarShape.PILL; play(100); next(notice()); play(64); bar.expand()
+        sheet((0 until 24).map { snap(150, light = true).also { idle(16) } }.filterIndexed { i, _ -> i < 12 || i % 3 == 2 }, 4, "short-2-motion-press")
+    }
+
+    /** 카드나 목록에 가려 안 보이는 막대는 그리지 않고, 접으면 다시 움직인다 */
+    @Test fun hiddenBeatRests() {
+        overlay.show(); Hub.setLive(listOf(music())); idle(500); assertTrue(view("beat").isShown)
+        for (open in listOf({ bar.expand() }, { bar.openShelf(many) })) {
+            open(); idle(500); assertFalse("투명한 채 계속 그린다", view("beat").isShown)
+            bar.collapse(); idle(500); assertTrue(view("beat").isShown)
+        }
+    }
+
+    /** 0.1초마다 오는 값: 자릿수가 바뀔 때만 폭이 바뀌고, 그 밖에는 가만히 있다 */
+    @Test fun steadyPill() {
+        realFrames(); overlay.show(); play(500)
+        Hub.setLive(listOf(download(1))); play(500)
+        val widths = ArrayList<Float>(); val moved = ArrayList<Int>()
+        for (p in 2..100) { Hub.setLive(listOf(download(p))); val w = film(96).widths(); widths += w; if (w.distinct().size > 1) moved += p }
+        play(500); balanced("다 받음")
+        assertTrue("움직인 때 $moved", moved.isNotEmpty() && moved.all { it in 10..14 || it == 100 })
+        assertTrue("넓어지다 튕긴 만큼만 줄어든다", widths.zipWithNext { a, b -> a - b }.max() < 2 * service.resources.displayMetrics.density)
+        // 거리도 자릿수가 그대로면 가만히
+        Hub.setLive(listOf(route().copy(brief = "950 m"))); play(500)
+        for (m in 940 downTo 110 step 10) { Hub.setLive(listOf(route().copy(brief = "$m m"))); assertEquals("$m m", 1, film(96).widths().distinct().size) }
+        // 글자 폭이 조금 달라도 칸은 4dp 씩만 바뀐다
+        val step = Math.round(4 * service.resources.displayMetrics.density)
+        for (brief in listOf("110 m", "1.2 km", "3분", "12분", "곧 도착")) {
+            Hub.setLive(listOf(route().copy(brief = brief))); play(500)
+            val cell = inner<android.graphics.RectF>("pillBox").right - inner<Float>("cx") - inner<Float>("ring")
+            assertEquals("$brief 칸 $cell", 0f, cell % step, 0f)
+        }
+    }
+
+    /** 애니메이션을 껐거나 절전이면 바로 바뀌고, 막대도 안 움직인다 */
+    @Test fun withoutMotion() {
+        realFrames(); overlay.show(); play(500)
+        fun check(what: String) {
+            for (x in listOf(music(), notice(), notice().copy(title = "김수한무거북이와두루미"))) { Hub.setLive(listOf(x)); assertEquals("$what ${x.id}", inner<android.graphics.RectF>("pillBox"), inner<android.graphics.RectF>("pill")); assertNull(inner<Any?>("grow")); balanced(what) }
+            Hub.setLive(emptyList()); assertFalse("$what 바로 없어진다", bar.isShown || bar.leaving)
+            // 막대: 시간이 흘러도 그림이 같다
+            Hub.setLive(listOf(music())); val a = snap(56, true); play(300); assertTrue("$what 막대", a.sameAs(snap(56, true)))
+            Hub.setLive(emptyList()); play(100)
+        }
+        Hub.setLive(listOf(music())); play(500); val a = snap(56, true); play(300); assertFalse("평소에는 막대가 움직인다", a.sameAs(snap(56, true))); Hub.setLive(emptyList()); play(500)
+        Hub.update { it.copy(powerSave = true) }; play(100); check("절전"); Hub.update { it.copy(powerSave = false) }; play(100)
+        still(); check("애니메이션 끔")
     }
 }

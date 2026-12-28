@@ -153,7 +153,7 @@
     <string name="set_bar_on_sub">Tap the ring to open it as a card.</string>
     <string name="set_bar_music">Music</string>
     <string name="set_bar_wave">Playing indicator</string>
-    <string name="set_bar_wave_sub">A small mark moves while music plays.</string>
+    <string name="set_bar_wave_sub">Small bars move with the music. Always on in the short bar.</string>
     <string name="set_bar_call">Calls</string>
     <string name="set_bar_call_sub">Answer and hang up next to the ring. Works for messenger calls too.</string>
     <string name="set_bar_notice">New notifications</string>
@@ -170,6 +170,7 @@
     <string name="set_bar_recording_sub">Shows while recording. Needs notification access.</string>
     <string name="set_silent">No count, recording, directions or download?</string>
     <string name="set_silent_sub">Turn on Notification access &gt; PunchRing &gt; Silent. Tap to go there.</string>
+    <string name="set_bar_length">How far the bar stretches</string>
     <string name="set_bar_shape">Bar shape</string>
     <string name="set_card_place">Where the card opens</string>
     <string name="set_signals">Quick signals</string>

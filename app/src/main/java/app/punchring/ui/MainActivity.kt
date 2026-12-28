@@ -43,6 +43,7 @@ import app.punchring.core.ShizukuGate
 import app.punchring.core.StatusIcons
 import app.punchring.core.TimerCenter
 import app.punchring.core.batteryUnlimited
+import app.punchring.model.BarLength
 import app.punchring.model.BarShape
 import app.punchring.model.CardPlace
 import app.punchring.model.Fit
@@ -604,9 +605,10 @@ class MainActivity : SettingsParts() {
         heading(R.string.set_bar)
         group {
             toggle(R.string.set_bar_on, R.string.set_bar_on_sub, Prefs::bar)
+            val wave: View
             val parts = listOf(
                 toggle(R.string.set_bar_music, null, Prefs::barMusic),
-                toggle(R.string.set_bar_wave, R.string.set_bar_wave_sub, Prefs::barWave),
+                toggle(R.string.set_bar_wave, R.string.set_bar_wave_sub, Prefs::barWave).also { wave = it },
                 toggle(R.string.set_bar_call, R.string.set_bar_call_sub, Prefs::barCall),
                 toggle(R.string.set_bar_notice, null, Prefs::barNotice),
                 toggle(R.string.set_bar_route, R.string.set_bar_route_sub, Prefs::barRoute),
@@ -616,10 +618,11 @@ class MainActivity : SettingsParts() {
                 toggle(R.string.set_bar_charging, null, Prefs::barCharging),
                 toggle(R.string.set_bar_recording, R.string.set_bar_recording_sub, Prefs::barRecording),
                 silent(),
+                choose(R.string.set_bar_length, BarLength.entries, { it.label }, { prefs.barLength }) { prefs.barLength = it },
                 choose(R.string.set_bar_shape, BarShape.entries, { it.label }, { prefs.barShape }) { prefs.barShape = it },
                 choose(R.string.set_card_place, CardPlace.entries, { it.label }, { prefs.cardPlace }) { prefs.cardPlace = it },
             )
-            binders += { parts.forEach { it.isEnabled = prefs.bar; it.alpha = if (prefs.bar) 1f else 0.45f } }
+            binders += { parts.forEach { v -> (prefs.bar && (v !== wave || prefs.barLength == BarLength.LONG)).let { v.isEnabled = it; v.alpha = if (it) 1f else 0.45f } } }
         }
     }
 

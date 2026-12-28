@@ -1,5 +1,8 @@
 package app.punchring.ui
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
@@ -19,6 +22,7 @@ import android.os.SystemClock
 import android.text.SpannableString
 import android.text.TextUtils
 import android.text.style.ImageSpan
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -44,6 +48,9 @@ import app.punchring.model.Knob
 import app.punchring.model.Live
 import app.punchring.model.LiveButton
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -65,6 +72,7 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
 
     private var shape = BarShape.PILL
     private var spot = CardPlace.OVER_RING
+    private var short = true
     private var wave = false
     private var bareInk = INK
     private val over get() = spot == CardPlace.OVER_RING
@@ -94,10 +102,20 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         set(v) { if (field != v) { field = v; pillClock.text = v; if (showing) arrange() } }
     /** 화면이 켜져 있고 절전이 아닐 때만 true */
     var lively = true
-        set(v) { if (field != v) { field = v; beat.invalidate() } }
+        set(v) { if (field != v) { field = v; beat.invalidate(); if (!v) settle() } }
 
     private val window = Rect()
-    private val pillBox = RectF()
+    private val pillBox = RectF()               // 알약이 있을 자리
+    private val pill = RectF()                  // 지금 그리는 알약. 자라거나 줄어드는 동안만 pillBox 와 다르고, 없으면 비어 있다
+    private val from = RectF()
+    private val to = RectF()
+    private var grow: ValueAnimator? = null
+    /** 띄울 거리가 없어져 알약이 구멍으로 줄어드는 중. 누름은 아래 앱에 보낸다 */
+    var leaving = false
+        private set
+    private var split = false                   // 구멍 양옆에 나눠 놓았나
+    private var driftX = 0f
+    private var driftY = 0f
     private val cardBox = RectF()
     private var open = 0f                       // 0 알약, 1 카드
     private var anim: ValueAnimator? = null
@@ -211,15 +229,15 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
 
     // ── 자리 ──────────────────────────────────────────────
 
-    /** 바 모양과 카드 자리. [ink] 는 바탕 없는 바의 글자 색 */
-    fun dress(shape: BarShape, spot: CardPlace, wave: Boolean, ink: Int) {
-        if (shape == this.shape && spot == this.spot && wave == this.wave && ink == bareInk) return
-        this.shape = shape; this.spot = spot; this.wave = wave; bareInk = ink; drawn = null
+    /** 바 모양과 카드 자리. [short] 면 짧은 알약. [ink] 는 바탕 없는 바의 글자 색 */
+    fun dress(shape: BarShape, spot: CardPlace, short: Boolean, wave: Boolean, ink: Int) {
+        if (shape == this.shape && spot == this.spot && short == this.short && wave == this.wave && ink == bareInk) return
+        this.shape = shape; this.spot = spot; this.short = short; this.wave = wave; bareInk = ink; drawn = null
         if (showing) bind(current)
     }
 
     /** 화면 자국 막기: 오래 떠 있는 알약의 글과 아이콘만 1px 옮긴다 */
-    fun drift(x: Float, y: Float) { for (v in listOf(pillIcon, pillText, pillClock, beat)) { v.translationX = x; v.translationY = y } }
+    fun drift(x: Float, y: Float) { driftX = x; driftY = y; ride() }
 
     /**
      * 링의 가운데·바깥 반지름과 화면 크기, 맨 아래 시스템 막대의 키(px, 화면 좌표).
@@ -228,36 +246,58 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
     fun place(cx: Float, cy: Float, ring: Float, screenW: Int, screenH: Int, nav: Float, end: Int = 0, lens: RectF? = null, up: Boolean = false) {
         this.cx = cx; this.cy = cy; this.ring = ring; this.screenW = screenW; this.screenH = screenH; this.nav = nav
         this.end = end; this.lens = lens; this.up = up
-        if (showing) arrange()
+        settle()
+        if (showing) arrange(still = true)
     }
 
-    private fun arrange() {
+    /** 알약과 카드의 자리를 셈한다. 알약은 지금 모습에서 새 자리로 자라거나 줄고, [still] 이면 바로 바뀐다 */
+    private fun arrange(still: Boolean = false) {
         val side = dp(8).toFloat()
         val h = max(ring * 2 + dp(8), dp(30).toFloat())
         val top = max(0f, cy - h / 2)
         val bottom = min(screenH.toFloat(), cy + h / 2)
         val gap = ring + dp(8)
-        val icon = dp(20).toFloat()
         val roomL = cx - (lens?.takeIf { end > 0 }?.let { it.right + dp(4) } ?: side)
         val roomR = (lens?.takeIf { end < 0 }?.let { it.left - dp(4) } ?: (screenW - side)) - cx
         pillText.maxWidth = Int.MAX_VALUE
-        pillText.measure(0, 0)
-        val waving = wave && current is Live.Music
+        fun fresh() { pillText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); pillText.measure(0, 0) }
+        fresh()
+        val waving = (wave || short) && current is Live.Music
         val tail = if (waving) dp(16) + dp(7) else 0
         pillClock.measure(0, 0)
         val time = pillClock.measuredWidth.toFloat()
         val lead = if (time > 0) time + dp(8) else 0f          // 링 바로 옆의 시각
         val toLeft = if (end != 0) end > 0 else roomL > roomR
-        val split = end == 0 && roomL >= gap + icon + dp(10) && roomR >= gap + dp(56)
-        val room = (if (split) roomR - gap - dp(14) else (if (toLeft) roomL else roomR) - gap - lead - icon - dp(20)) - tail
-        var textW = min(pillText.measuredWidth.toFloat(), min(room, dp(if (split) 116 else 180).toFloat())).coerceAtLeast(0f)
-        if (end != 0 && textW < min(pillText.measuredWidth, dp(24))) textW = 0f     // 한 글자도 못 쓸 자리면 아이콘만
-        val bald = end != 0 && textW == 0f
+        // 양옆 칸: 링 끝에서 알약 끝까지. 자리가 모자라면 둘 다 같이 좁아진다
+        val most = min(dp(CELL).toFloat(), min(roomL, roomR) - ring)
+        split = end == 0 && if (short) most >= dp(52) else roomL >= gap + dp(30) && roomR >= gap + dp(56)
+        val icon = if (short) min(bottom - top - dp(10), dp(if (split) 24 else 20).toFloat()) else dp(20).toFloat()
+        val room = if (short && split) most - dp(IN + OUT) else (if (split) roomR - gap - dp(14) else (if (toLeft) roomL else roomR) - gap - lead - icon - dp(20)) - tail
+        val limit = min(room, dp(if (short) CELL - IN - OUT else if (split) 116 else 180).toFloat())
+        // 이름 끝 글자가 잘리느니 글자를 조금 줄인다. 숫자는 잘리면 딴 값으로 읽혀 더 줄이되, 그래도 잘릴 글이면 잘게 만들지 않는다
+        val number = pillText.text.firstOrNull()?.isDigit() == true
+        fun shrink(least: Int) { while (short && !waving && pillText.measuredWidth > limit && pillText.textSize > dp(least)) { pillText.setTextSize(TypedValue.COMPLEX_UNIT_PX, pillText.textSize - dp(1) / 2f); pillText.measure(0, 0) } }
+        if (number) { shrink(10); if (pillText.measuredWidth > limit) fresh() }
+        shrink(12)
+        var textW = min(pillText.measuredWidth.toFloat(), limit).coerceAtLeast(0f)
+        val key = if (short && number) pillText.paint.measureText(pillText.text.toString().substringBefore(' ') + "…") else dp(24).toFloat()
+        if (end != 0 && textW < min(pillText.measuredWidth.toFloat(), key)) textW = 0f     // 한 글자도, 숫자라면 그 숫자를 다 못 쓸 자리면 아이콘만
+        if (short && waving) textW = 0f         // 짧은 알약의 음악은 막대만. 제목은 카드에서
+        val bald = (end != 0 || short) && textW == 0f
         val apart = if (bald) 0 else dp(6)
         val pad = if (bald && tail == 0) dp(10) else dp(14)
         val iconX: Float
         val textX: Float
         when {
+            short && split -> {
+                val body = if (waving) dp(16).toFloat() else textW
+                // 폭은 4dp 씩만 바뀐다. 거리처럼 자주 바뀌는 값에 알약이 흔들리지 않게
+                val cell = min(most, dp(4) * ceil(max(icon + dp(IN + OUT), body + dp(IN + OUT)) / dp(4)))
+                // 그림은 둥근 끝에 붙여 글 쪽 끝과 여백이 같게. 바탕이 없으면 링에 붙이고, 그 바깥의 빈 데는 아래 앱이 눌리게 비운다
+                pillBox.set(cx - ring - if (shape == BarShape.BARE) icon + dp(IN + OUT) else cell, top, cx + ring + cell, bottom)
+                iconX = pillBox.left + dp(OUT)
+                textX = cx + ring + dp(IN) + (cell - dp(IN + OUT) - body) / 2
+            }
             split -> { iconX = cx - gap - icon; textX = cx + gap; pillBox.set(iconX - dp(10), top, textX + textW + tail + pad, bottom) }
             toLeft -> { textX = cx - gap - lead - textW - tail; iconX = textX - apart - icon; pillBox.set(iconX - dp(10), top, cx + ring + dp(4), bottom) }
             else -> { iconX = cx + gap + lead; textX = iconX + icon + apart; pillBox.set(cx - ring - dp(4), top, textX + textW + tail + pad, bottom) }
@@ -286,17 +326,25 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         val y = if (up || spot == CardPlace.BOTTOM) floor - card.measuredHeight else ceiling
         cardBox.set(x, y, x + w, y + card.measuredHeight)
 
+        // 자라는 도중에 펼치면 자라던 채로 카드가 된다
+        if (still || !moves() || (expanded || open > 0f) && grow == null) { stop(); pill.set(pillBox) }
+        else if (pillBox != if (grow != null) to else pill) morph(pillBox, 360, SPRING) { arrange() }
+
         window.set(0, 0, 0, 0)
         if (away) cardBox.roundOut(window)
-        else if (open == 0f && !expanded) pillBox.roundOut(window)
-        else RectF(pillBox).apply { union(cardBox) }.roundOut(window)
+        else RectF(pillBox).apply {
+            if (grow != null) { union(from); union(RectF().also { it.mix(from, to, 1.05f) }) }     // 1.05: 튕겨 넘어가는 만큼
+            if (expanded || open > 0f) union(cardBox)
+        }.roundOut(window)
 
         val ox = -window.left.toFloat()
         val oy = -window.top.toFloat()
-        put(pillIcon, iconX + ox, cy - icon / 2 + oy, icon, icon)
-        put(pillText, textX + ox, cy - h / 2 + oy, textW, h)
+        // 구멍이 화면 끝에 바짝 붙어 알약 위가 잘리는 폰에서도 그림 위아래 여백이 같게
+        val mid = (if (short && split) pillBox.centerY() else cy) + oy
+        put(pillIcon, iconX + ox, mid - icon / 2, icon, icon)
+        put(pillText, textX + ox, mid - h / 2, textW, h)
         put(pillClock, (if (toLeft) cx - gap - time else cx + gap) + ox, cy - h / 2 + oy, time, h)
-        put(beat, textX + textW + dp(7) + ox, cy - dp(8) + oy, if (waving) dp(16).toFloat() else 0f, dp(16).toFloat())
+        put(beat, textX + (if (short && split) 0f else textW + dp(7)) + ox, mid - dp(8), if (waving) dp(16).toFloat() else 0f, dp(16).toFloat())
         put(card, x + ox, y + oy, w, cardBox.height())
         if (over) {
             // 링이 왼쪽 끝이면 앱 이름은 링 오른쪽에 둔다
@@ -388,9 +436,15 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         current = item
         if (!showing) {
             removeCallbacks(clockTick)
+            if (was != null && !expanded && open == 0f && moves()) {
+                leaving = true
+                morph(hole(), 180, PathInterpolator(0.4f, 0f, 0.6f, 1f), ::settle)
+                onWindow(window)
+            } else if (!leaving) { stop(); pill.setEmpty() }
             expanded = false; open = 0f; anim?.cancel()
             return
         }
+        leaving = false
         if (was?.id != item?.id) { card.translationX = 0f; card.translationY = 0f; card.alpha = if (expanded) 1f else 0f }
 
         if (item != null) fill(item)
@@ -417,10 +471,13 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         for (v in listOf(pillText, pillClock)) v.setTextColor(if (bare) bareInk else INK)
         if (bare && (pillIcon.imageTintList?.defaultColor == Color.WHITE || item is Live.Call)) pillIcon.imageTintList = ColorStateList.valueOf(bareInk)
         clockTick.run()
-        contentDescription = if (expanded || item == null) null else if (ringing) str(R.string.ring_say_ringing) else str(R.string.bar_say, if (item is Live.Call && item.incoming && item.name.isNotEmpty()) state(item) else source.text, pillText.text)
+        contentDescription = if (expanded || item == null) null else if (ringing) str(R.string.ring_say_ringing) else str(R.string.bar_say, if (item is Live.Call && item.incoming && item.name.isNotEmpty()) state(item) else source.text, said)
         card.contentDescription = (if (sheet) listOf(source.text) else listOf(source.text, title.text, body.text) + if (ongoing != null) listOf(passed.text, total.text) else emptyList()).filter { it.isNotEmpty() }.joinToString(", ")
         arrange()
     }
+
+    private var said = ""                        // 알약을 읽어 주는 말. 짧은 알약에 줄여 쓴 것도 다 읽는다
+    private fun word(full: String, brief: String = full) { said = full; pillText.text = if (short) brief else full }
 
     /** 알약과 카드에 거리 하나의 글과 그림을 넣는다 */
     private fun fill(item: Live) {
@@ -436,7 +493,7 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
             is Live.Music -> {
                 source.text = str(R.string.bar_music)
                 icon(item.art, R.drawable.ic_music)
-                pillText.text = item.title
+                word(item.title)
                 title.text = item.title.ifEmpty { str(R.string.bar_no_title) }; body.text = item.artist
                 play.setImageResource(if (item.playing) R.drawable.ic_pause else R.drawable.ic_play)
                 play.contentDescription = str(if (item.playing) R.string.bar_pause else R.string.bar_play)
@@ -448,7 +505,7 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
             is Live.Notice -> {
                 source.text = item.appName
                 pictures(item.icon, item.icon, R.drawable.ic_notice)
-                pillText.text = item.title.ifEmpty { item.appName }
+                word(item.title.ifEmpty { item.appName })
                 title.text = item.title.ifEmpty { str(R.string.bar_new_notice) }
                 body.text = item.text.ifEmpty { if (item.title.isEmpty()) str(R.string.bar_hidden_text) else "" }
             }
@@ -468,23 +525,24 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
             is Live.Charging -> {
                 source.text = str(R.string.bar_charge)
                 icon(null, R.drawable.ic_bolt, GO)
-                pillText.text = if (item.watts > 0) watts(item.watts) else str(R.string.bar_charging_now)
+                if (item.watts > 0) word(watts(item.watts)) else word(str(R.string.bar_charging_now), str(R.string.bar_brief_charging))
                 title.text = if (item.watts > 0) str(R.string.bar_charging_watts, watts(item.watts)) else str(R.string.bar_charging_now)
                 body.text = if (item.minutesToFull > 0) str(R.string.bar_full_in, minutes(context, item.minutesToFull)) else ""
             }
             is Live.LowBattery -> {
                 source.text = str(R.string.bar_battery)
                 icon(null, R.drawable.ic_battery_low, NO)
-                pillText.text = str(R.string.bar_low, item.percent)
+                word(str(R.string.bar_low, item.percent), "${item.percent}%")
                 title.text = str(R.string.bar_low_title, item.percent); body.text = str(R.string.bar_low_help)
             }
             is Live.Call -> {
                 source.text = item.appName.ifEmpty { str(R.string.bar_call) }
                 pictures(null, item.photo ?: item.icon, if (item.video) R.drawable.ic_ring_video else R.drawable.ic_ring_call, if (item.incoming) GO else Color.WHITE, crop = item.photo != null)
-                val said = if (item.incoming || item.startedAt == 0L) state(item) else clock(SystemClock.elapsedRealtime() - item.startedAt)
-                pillText.text = if (item.incoming) item.name.ifEmpty { said } else said
+                val now = if (item.incoming || item.startedAt == 0L) state(item) else clock(SystemClock.elapsedRealtime() - item.startedAt)
+                if (item.incoming && item.name.isNotEmpty()) word(item.name)
+                else word(now, if (item.incoming) str(R.string.bar_brief_call_in) else if (item.startedAt == 0L) str(R.string.bar_brief_call_on) else now)
                 title.text = item.name.ifEmpty { state(item) }
-                body.text = if (said == title.text) "" else said
+                body.text = if (now == title.text) "" else now
             }
             is Live.Ongoing -> {
                 val kind = str(if (item.kind == Live.Ongoing.Kind.ROUTE) R.string.bar_route else R.string.bar_ongoing)
@@ -496,7 +554,9 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
                 passed.text = item.arrival
                 // 알약에만 있던 짧은 글이 카드를 펼쳤다고 사라지지 않게. 이미 다른 줄에 있으면 두 번 쓰지 않는다
                 total.text = item.brief.takeIf { b -> item.kind != Live.Ongoing.Kind.TASK && b.isNotEmpty() && listOf(item.title, item.text, item.arrival).none { b in it } } ?: done
-                pillText.text = (if (item.kind == Live.Ongoing.Kind.TASK) done else "").ifEmpty { item.brief }.ifEmpty { item.title }.ifEmpty { item.appName }.ifEmpty { kind }
+                val name = item.title.ifEmpty { item.appName }.ifEmpty { kind }
+                if (item.kind == Live.Ongoing.Kind.TASK && done.isNotEmpty()) word(done) else word(item.brief.ifEmpty { name }, item.brief.ifEmpty { done }.ifEmpty { name })
+                if (short && item.brief.isEmpty() && done !in said) said += ", $done"       // 알약에 보이는 %도 읽어 준다
                 progress.progress = item.percent * 10
             }
         }
@@ -527,7 +587,7 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
             LiveButton.Kind.ANSWER -> Triple(R.string.bar_answer, R.drawable.ic_ring_call, GO)
             LiveButton.Kind.DECLINE -> Triple(R.string.bar_decline, R.drawable.ic_ring_hang_up, NO)
             LiveButton.Kind.HANG_UP -> Triple(R.string.bar_hang_up, R.drawable.ic_ring_hang_up, NO)
-            LiveButton.Kind.APP -> return action(b.label, false) { press(at) }.apply { ellipsize = TextUtils.TruncateAt.END; setAutoSizeTextTypeUniformWithConfiguration(12, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP) }
+            LiveButton.Kind.APP -> return action(b.label, false) { press(at) }.apply { ellipsize = TextUtils.TruncateAt.END; setAutoSizeTextTypeUniformWithConfiguration(12, 15, 1, TypedValue.COMPLEX_UNIT_SP) }
         }
         return action(label, true) { press(at) }.apply {
             background = ripple(color, 28)
@@ -683,7 +743,7 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
             val wait = when (val x = current) {
                 is Live.Timer -> {
                     val left = x.left(now)
-                    if (x.ringing) say(str(R.string.bar_timer_done), str(R.string.bar_timer_done_title))
+                    if (x.ringing) say(str(if (short) R.string.bar_brief_done else R.string.bar_timer_done), str(R.string.bar_timer_done_title))
                     else clock(left + 999).let { say(it, it) }          // 0:01 이 끝나야 0:00
                     progress.progress = if (x.totalMs > 0) (left * 1000 / x.totalMs).toInt() else 0
                     if (left == 0L || x.pausedLeft != null) return
@@ -716,7 +776,7 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
     private fun say(pill: String, full: String, at: TextView = title) {
         if (pillText.text.toString() == pill && at.text.toString() == full) return
         val wider = pillText.text.length != pill.length
-        pillText.text = pill; at.text = full
+        word(pill); at.text = full
         if (wider && window.width() > 0) arrange()
     }
 
@@ -725,7 +785,50 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         if (isVisible) clockTick.run() else { removeCallbacks(clockTick); removeCallbacks(factsTick) }
     }
 
-    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); removeCallbacks(clockTick); removeCallbacks(factsTick); anim?.cancel() }
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); removeCallbacks(clockTick); removeCallbacks(factsTick); anim?.cancel(); stop() }
+
+    // ── 알약이 자라고 줄기 ──────────────────────────────────
+
+    private fun moves() = lively && ValueAnimator.areAnimatorsEnabled()
+
+    /** 링 뒤에 숨는 동그라미. 알약은 여기서 자라 나오고 여기로 줄어든다 */
+    private fun hole() = RectF(cx - ring, cy - ring, cx + ring, cy + ring)
+
+    private fun morph(goal: RectF, ms: Long, ease: TimeInterpolator, done: () -> Unit) {
+        stop()
+        from.set(if (pill.isEmpty) hole() else pill); to.set(goal); pill.set(from)
+        grow = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = ms; interpolator = ease
+            addUpdateListener { if (grow === it) { pill.mix(from, to, it.animatedValue as Float); reveal() } }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: Animator) { if (grow === a) { grow = null; pill.set(to); done() } }
+            })
+            start()
+        }
+    }
+
+    private fun stop() { grow.also { grow = null }?.cancel() }
+
+    /** 움직이던 알약을 바로 끝낸다: 자라던 것은 다 자란 모습으로, 줄어들던 것은 없앤다 */
+    fun settle() {
+        val moving = grow != null
+        stop()
+        if (leaving) { leaving = false; pill.setEmpty(); onWindow(Rect()) } else if (moving && showing) arrange(still = true)
+    }
+
+    private fun RectF.mix(a: RectF, b: RectF, k: Float) = set(a.left + (b.left - a.left) * k, a.top + (b.top - a.top) * k, a.right + (b.right - a.right) * k, a.bottom + (b.bottom - a.bottom) * k)
+
+    /** 그림과 글이 얼마나 나왔나(0..1). 구멍을 갓 벗어난 좁은 알약에는 아직 없다. 멈춘 알약은 어떤 것이든 1 */
+    private fun shown() = ((max(cx - pill.left, pill.right - cx) - ring) / dp(16) - 1).coerceIn(0f, 1f)
+
+    /** 자라는 동안 양옆의 그림과 글이 알약의 양 끝을 따라 구멍에서 나온다 */
+    private fun ride() {
+        for (v in listOf(pillIcon, pillText, pillClock, beat)) { v.translationX = driftX; v.translationY = driftY }
+        if (grow == null) return
+        if (!split) return      // 한쪽에 모아 놓은 그림과 글은 제자리에서 드러난다. 따라 움직이면 서로 겹친다
+        pillIcon.translationX += pill.left - pillBox.left
+        for (v in listOf(pillText, beat)) v.translationX += (pill.right - pillBox.right) * (1 - shown())
+    }
 
     // ── 펼치기·접기 ────────────────────────────────────────
 
@@ -746,7 +849,7 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         anim?.cancel()
         val done = {
             open = to
-            if (to == 0f) { card.translationX = 0f; card.translationY = 0f; shelf = null; facts = null; show(items); if (!showing) onWindow(Rect()) } else reveal()
+            if (to == 0f) { card.translationX = 0f; card.translationY = 0f; shelf = null; facts = null; show(items); if (!showing && !leaving) onWindow(Rect()) } else reveal()
         }
         if (now || !ValueAnimator.areAnimatorsEnabled() || !isShown) return done()
         anim = ValueAnimator.ofFloat(open, to).apply {
@@ -758,9 +861,11 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
     }
 
     private fun reveal() {
-        val pill = if (away || current == null) 0f else (1 - open * 2.5f).coerceIn(0f, 1f)
+        val small = if (away || current == null && !leaving) 0f else (1 - open * 2.5f).coerceIn(0f, 1f) * shown()
         val full = if (away) 1f else ((open - 0.3f) / 0.7f).coerceIn(0f, 1f)   // 딴 자리에 뜨는 카드는 draw 가 통째로 흐린다
-        for (v in listOf(pillIcon, pillText, pillClock, beat)) v.alpha = pill
+        for (v in listOf(pillIcon, pillText, pillClock, beat)) v.alpha = small
+        beat.visibility = if (small > 0f) VISIBLE else INVISIBLE      // 투명하기만 하면 막대를 계속 그린다
+        ride()
         card.alpha = full; source.alpha = full; count.alpha = full
         card.visibility = if (expanded || open > 0f) VISIBLE else INVISIBLE
         source.visibility = card.visibility; count.visibility = card.visibility
@@ -770,28 +875,30 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
 
     /** 바탕을 알약↔카드 사이 모양으로 그리고, 내용은 그 안에서만 보이게 한다. 딴 자리에 뜨는 카드는 제자리에서 나타난다 */
     override fun draw(c: Canvas) {
-        if (!showing) return
+        if (!showing && !leaving) return
         val k = if (away) 1f else open
-        fun mix(a: Float, b: Float) = a + (b - a) * k
-        box.set(mix(pillBox.left, cardBox.left), mix(pillBox.top, cardBox.top), mix(pillBox.right, cardBox.right), mix(pillBox.bottom, cardBox.bottom))
+        box.mix(pill, cardBox, k)
         box.offset(-window.left.toFloat(), -window.top.toFloat())
-        val r = mix(if (shape == BarShape.BOX) dp(12).toFloat() else pillBox.height() / 2, dp(if (shape == BarShape.BOX) 18 else 28).toFloat())
+        val full = min(pill.width(), pill.height()) / 2
+        val r0 = if (shape == BarShape.BOX) full + (dp(12) - full) * shown() else full        // 네모도 구멍에서는 동그랗다
+        val r = r0 + (dp(if (shape == BarShape.BOX) 18 else 28) - r0) * k
         val solid = if (shape == BarShape.BARE) k else 1f
         val kept = c.save()
         if (away && open < 1f) {
             c.saveLayerAlpha(box, (open * 255).toInt())
             (0.95f + 0.05f * open).let { c.scale(it, it, box.centerX(), if (up || spot == CardPlace.BOTTOM) box.bottom else box.top) }
         }
-        if (solid < 1f && current != null) {
+        if (solid < 1f && (current != null || leaving)) {
             // 바탕이 없어도 어떤 화면 위에서든 읽히게, 아이콘과 글 뒤에만 번지는 그늘을 깐다
             shade.color = if (Color.luminance(bareInk) > 0.18f) Color.BLACK else Color.WHITE
-            shade.alpha = (180 * (1 - solid)).toInt()
+            shade.alpha = (180 * (1 - solid) * shown()).toInt()
             val y = pillBox.centerY() - window.top
-            for (v in listOf(pillIcon, pillText, pillClock)) {
+            for (v in if (short) listOf(pillIcon, pillText, pillClock, beat) else listOf(pillIcon, pillText, pillClock)) {
                 val at = v.layoutParams as LayoutParams
                 if (at.width == 0) continue
+                val move = v.translationX - driftX
                 val end = if (v === pillText && beat.layoutParams.width > 0) dp(23) else 0
-                c.drawRoundRect((at.leftMargin - dp(3)).toFloat(), y - dp(10), (at.leftMargin + at.width + end + dp(3)).toFloat(), y + dp(10), dp(8).toFloat(), dp(8).toFloat(), shade)
+                c.drawRoundRect(at.leftMargin - dp(3) + move, y - dp(10), at.leftMargin + at.width + end + dp(3) + move, y + dp(10), dp(8).toFloat(), dp(8).toFloat(), shade)
             }
         }
         fill.style = Paint.Style.FILL; fill.color = Color.argb((255 * solid).toInt(), 0, 0, 0)
@@ -916,7 +1023,7 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
     private fun action(label: String, main: Boolean, click: () -> Unit) = context.text(label, 15f, if (main) Color.BLACK else INK, true).apply {
         gravity = Gravity.CENTER
         maxLines = 1
-        setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)   // 글자를 크게 쓰는 폰에서도 세 단추가 한 줄에
+        setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, TypedValue.COMPLEX_UNIT_SP)   // 글자를 크게 쓰는 폰에서도 세 단추가 한 줄에
         setPadding(dp(6), 0, dp(6), 0)
         background = ripple(if (main) INK else FIELD, 24)
         accessibilityClassName("android.widget.Button")
@@ -930,6 +1037,12 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         const val ALERT = 0xFFFFC46B.toInt()
         const val GO = 0xFF5BE08E.toInt()
         const val NO = 0xFFFF7A70.toInt()
+        // 짧은 알약의 칸(dp): 링 끝에서 알약 끝까지의 한도, 링과 내용 사이, 내용과 알약 끝 사이
+        const val CELL = 60
+        const val IN = 6
+        const val OUT = 10
+        /** 살짝(4%) 지나쳤다 돌아오는 용수철 */
+        val SPRING = TimeInterpolator { t -> 1 - exp(-5 * t) * (cos(5 * t) + sin(5 * t)) }
     }
 }
 

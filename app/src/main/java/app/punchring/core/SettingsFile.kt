@@ -1,6 +1,7 @@
 package app.punchring.core
 
 import android.content.Context
+import app.punchring.model.BarLength
 import app.punchring.model.BarShape
 import app.punchring.model.CardPlace
 import app.punchring.model.Inside
@@ -45,6 +46,7 @@ object SettingsFile {
         add("mount", ok = name(Mount.entries))
         add("inside", ok = name(Inside.entries))
         add("bar_shape", ok = name(BarShape.entries))
+        add("bar_length", ok = name(BarLength.entries))
         add("card_place", ok = name(CardPlace.entries))
         add("timer_minutes", ok = number(1..24 * 60))
         add("text_size", ok = number(6..40))
