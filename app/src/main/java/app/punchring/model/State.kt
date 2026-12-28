@@ -63,7 +63,29 @@ sealed interface Live {
     data class Recording(override val id: String = "recording", val startedAt: Long) : Live   // 화면 녹화 중. elapsedRealtime
     data class Charging(override val id: String = "charging", val watts: Float, val minutesToFull: Int) : Live
     data class LowBattery(override val id: String = "low", val percent: Int) : Live
+
+    /** 걸려 온 전화([incoming])나 하고 있는 통화. 잠금 화면에서 가려야 하면 name 은 "", photo 는 null. startedAt 은 elapsedRealtime, 모르면 0 */
+    data class Call(
+        override val id: String, val pkg: String, val appName: String, val icon: Drawable?, val name: String, val photo: Drawable?,
+        val incoming: Boolean, val video: Boolean, val startedAt: Long, val buttons: List<LiveButton>,
+    ) : Live
+
+    /** 다른 앱이 하고 있는 일. 글은 모르거나 가려야 하면 "", percent 는 모르면 -1 */
+    data class Ongoing(
+        override val id: String, val kind: Kind, val pkg: String, val appName: String, val icon: Drawable?,
+        val picture: Drawable?,           // 그 앱이 붙인 그림(꺾는 방향, 가게). 없으면 null
+        val brief: String,                // 알약에 들어갈 짧은 글(남은 거리, 남은 분)
+        val title: String, val text: String,
+        val arrival: String,              // 도착 시각처럼 곁들이는 글
+        val percent: Int, val buttons: List<LiveButton>,
+    ) : Live {
+        /** 길 안내 / 배달·택시처럼 단계가 있는 일 / 내려받기·올리기 */
+        enum class Kind { ROUTE, TRACK, TASK }
+    }
 }
+
+/** 카드의 단추. APP 은 그 앱이 알림에 단 단추라 [label] 을 그대로 쓰고, 나머지는 ui 가 이름을 짓는다. 누르면 LiveActions.press */
+data class LiveButton(val kind: Kind, val label: String = "") { enum class Kind { ANSWER, DECLINE, HANG_UP, APP } }
 
 /** 잠깐 보여 주는 일. 링이 게이지나 아이콘으로 바뀌었다 돌아온다. */
 sealed interface Blip {
@@ -87,5 +109,6 @@ interface LiveActions {
     fun silenceTimer()                    // 울리는 것을 멈춘다
     fun toggleShuffle()
     fun cycleRepeat()
+    fun press(item: Live, button: Int)    // Call·Ongoing 의 buttons 가운데 몇째
     fun notices(): List<Live.Notice>      // 알림창에 쌓인 알림, 새것부터. 누르면 open()
 }

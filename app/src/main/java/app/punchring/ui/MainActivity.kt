@@ -607,8 +607,11 @@ class MainActivity : SettingsParts() {
             val parts = listOf(
                 toggle(R.string.set_bar_music, null, Prefs::barMusic),
                 toggle(R.string.set_bar_wave, R.string.set_bar_wave_sub, Prefs::barWave),
+                toggle(R.string.set_bar_call, R.string.set_bar_call_sub, Prefs::barCall),
                 toggle(R.string.set_bar_notice, null, Prefs::barNotice),
-                link(getString(R.string.set_muted), null, { count(prefs.mutedApps.size) }) { pickApps(AppPickerActivity.MUTED) },
+                toggle(R.string.set_bar_route, R.string.set_bar_route_sub, Prefs::barRoute),
+                toggle(R.string.set_bar_progress, R.string.set_bar_progress_sub, Prefs::barProgress),
+                link(getString(R.string.set_muted), getString(R.string.set_muted_sub), { count(prefs.mutedApps.size) }) { pickApps(AppPickerActivity.MUTED) },
                 toggle(R.string.set_swipe, R.string.set_swipe_sub, Prefs::swipeClears),
                 toggle(R.string.set_bar_charging, null, Prefs::barCharging),
                 toggle(R.string.set_bar_recording, R.string.set_bar_recording_sub, Prefs::barRecording),

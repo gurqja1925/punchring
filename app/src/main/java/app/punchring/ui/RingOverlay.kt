@@ -108,6 +108,9 @@ class RingOverlay(private val service: AccessibilityService) {
         sideTexts(); sync()
     }
 
+    /** 읽던 카드와 목록을 바로 접는다 */
+    fun fold() = bar.collapse(now = true)
+
     /** 회전·접기·펼치기 뒤 위치 다시 잡기 */
     fun relayout() {
         if (panes.isEmpty()) return

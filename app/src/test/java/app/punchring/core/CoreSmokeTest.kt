@@ -266,6 +266,15 @@ class CoreSmokeTest {
         assertFalse(polling())
     }
 
+    @Test fun lockingWithScreenOnFoldsTheCard() {
+        connect(); idle(50); post("talk")
+        views()[1].performClick(); idle(400)
+        assertTrue(labels(views()[1]).any { "밥" in it.text })
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        window("com.android.systemui", "android.widget.FrameLayout"); idle(400)
+        assertFalse("읽던 카드도 접는다", views()[1].visibility == View.VISIBLE)
+    }
+
     @Test fun lockScreenNeverShowsNoticeText() {
         connect(); idle(50)
         post("talk")

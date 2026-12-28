@@ -55,6 +55,7 @@ abstract class Rig {
             override fun silenceTimer() { calls += "silenceTimer" }
             override fun toggleShuffle() { calls += "shuffle" }
             override fun cycleRepeat() { calls += "repeat" }
+            override fun press(item: Live, button: Int) { calls += "press ${item.id} $button" }
             override fun notices(): List<Live.Notice> = listOf(notice(), notice().copy(id = "n2", title = "아빠"))
         }
         Hub.update { RingState(battery = 68, link = Link.WIFI, netLabel = "Wi-Fi", signal = 3) }
@@ -107,6 +108,27 @@ abstract class Rig {
     protected fun music(playing: Boolean = true) = Live.Music("music", "m", "밤편지", "아이유", art(), playing, 83_000, 254_000, now)
     protected fun notice(text: String = "내일 저녁 7시에 만나는 거 맞지? 장소는 역 앞 카페로 할게. 늦으면 미리 말해 줘!") =
         Live.Notice("n1", "talk", "메신저", service.getDrawable(app.punchring.R.mipmap.ic_launcher), "민지", text, System.currentTimeMillis())
+
+    /** 앱이 붙인 것 같은 그림: [glyph] 를 [color] 로. [back] 을 주면 그 바탕 위에 */
+    protected fun mark(color: Int, back: Int = 0, glyph: Int = app.punchring.R.drawable.ic_ring_route, edge: Int = 8) = android.graphics.drawable.BitmapDrawable(service.resources, Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888).also { b ->
+        Canvas(b).apply { drawRoundRect(0f, 0f, 160f, 160f, 37f, 37f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = back }); service.getDrawable(glyph)!!.mutate().apply { setTint(color); setBounds(edge, edge, 160 - edge, 160 - edge) }.draw(this) }
+    })
+    private val pictures = HashMap<List<Int>, android.graphics.drawable.Drawable>()
+    private fun app(back: Int, glyph: Int) = pictures.getOrPut(listOf(back, glyph)) { mark(Color.WHITE, back, glyph, 34) }     // 값만 바뀐 거리는 같은 그림을 들고 온다
+    private val dark by lazy { mark(Color.BLACK) }
+    protected val face by lazy { android.graphics.drawable.BitmapDrawable(service.resources, Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888).also { b ->
+        val p = Paint(Paint.ANTI_ALIAS_FLAG); fun Canvas.dot(color: Int, x: Float, y: Float, r: Float) { p.color = color; drawCircle(x, y, r, p) }
+        Canvas(b).apply { clipPath(android.graphics.Path().apply { addRoundRect(0f, 0f, 160f, 160f, 37f, 37f, android.graphics.Path.Direction.CW) }); drawColor(0xFFF3C9A5.toInt()); dot(0xFF2F5D62.toInt(), 80f, 178f, 62f); dot(0xFF3B2A22.toInt(), 80f, 66f, 42f); dot(0xFFFFE3CC.toInt(), 80f, 76f, 32f) }
+    }) }
+
+    protected val answer = listOf(LiveButton(LiveButton.Kind.ANSWER), LiveButton(LiveButton.Kind.DECLINE))
+    protected val hangUp = listOf(LiveButton(LiveButton.Kind.HANG_UP))
+    protected fun apps(vararg names: String) = names.map { LiveButton(LiveButton.Kind.APP, it) }
+    protected fun ringingCall(name: String = "한지우") = Live.Call("call", "dialer", "전화", app(0xFF2E9E5B.toInt(), app.punchring.R.drawable.ic_ring_call), name, null, incoming = true, video = false, startedAt = 0, buttons = answer)
+    protected fun call(seconds: Int = 192) = ringingCall().copy(incoming = false, startedAt = now - seconds * 1000L, buttons = hangUp)
+    protected fun route() = Live.Ongoing("nav", Live.Ongoing.Kind.ROUTE, "map", "산책지도", app(0xFF3D6FE0.toInt(), app.punchring.R.drawable.ic_ring_route), dark, "300 m", "은행나무길로 우회전", "달빛분식 방면", "오후 6:42 도착", -1, apps("안내 끝내기"))
+    protected fun delivery() = Live.Ongoing("food", Live.Ongoing.Kind.TRACK, "food", "새참배달", app(0xFFB5482E.toInt(), app.punchring.R.drawable.ic_timer), null, "12분", "라이더가 달빛분식에서 출발했어요", "김밥 두 줄, 떡볶이", "오후 7:05 도착 예정", 65, apps("위치 보기", "라이더에게 전화"))
+    protected fun download(percent: Int = 37) = Live.Ongoing("file", Live.Ongoing.Kind.TASK, "files", "파일함", app(0xFF7A5AD6.toInt(), app.punchring.R.drawable.ic_up), null, "", "제주도 가족사진.zip", "${percent * 3}MB / 300MB", "", percent, apps("일시정지", "취소"))
 
     /** 그 자리(left·right·below)에 실제로 그려지는 글 */
     protected fun seen(row: String, side: View = windows()[0]): List<String> = org.robolectric.util.ReflectionHelpers.getField<List<Any>>(org.robolectric.util.ReflectionHelpers.getField<Any>(side, row), "pieces")
@@ -577,5 +599,169 @@ class BarShots : Rig() {
         Hub.setLive(listOf(x)); shoot("rec-pill", 70)
         card("rec-card", x)
         assertTrue(calls.isEmpty())
+    }
+
+    // ── 0.4: 전화·길 안내·진행 ──
+
+    private fun view(name: String): View = org.robolectric.util.ReflectionHelpers.getField(bar, name)
+    private fun words(name: String) = (view(name) as android.widget.TextView).text.toString()
+    private val asks get() = (view("asks") as android.view.ViewGroup).let { g -> (0 until g.childCount).map { g.getChildAt(it) as android.widget.TextView } }
+    private fun lay() = bar.layoutParams.let { p -> bar.measure(View.MeasureSpec.makeMeasureSpec(p.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(p.height, View.MeasureSpec.EXACTLY)); bar.layout(0, 0, p.width, p.height) }
+    /** 창 안에서 그 단추의 가운데 */
+    private fun mid(v: View): Pair<Float, Float> { val at = android.graphics.Rect(0, 0, v.width, v.height); bar.offsetDescendantRectToMyCoords(v, at); return at.exactCenterX() to at.exactCenterY() }
+    private fun poke(at: Pair<Float, Float>, wait: Long = 0) { touch(0, at.first, at.second); touch(1, at.first, at.second); idle(wait) }
+    private fun put(vararg x: Live) { Hub.setLive(x.toList()); idle(); lay() }
+
+    /** 모든 거리의 알약과 카드. 가려진 것, 그림 없는 것, 긴 것도 */
+    private fun lives(): List<Pair<String, Live>> {
+        val long = "서울특별시 강서구 마곡중앙로 우리동네 큰나무 아래 첫번째 집 김수한무거북이와두루미"
+        return listOf(
+            "call-in" to ringingCall(), "call-in-photo" to ringingCall().copy(photo = face), "call-in-hidden" to ringingCall("").copy(icon = null),
+            "call-in-video" to ringingCall(long).copy(video = true, appName = "메신저"), "call-in-apps" to ringingCall().copy(buttons = apps("받기", "거절", "메시지로 답하기는 다음에")),
+            "call-on" to call(), "call-on-hour" to call(3_725), "call-on-no-time" to call().copy(startedAt = 0), "call-on-hidden" to call().copy(name = ""), "call-on-bare" to call().copy(name = "", startedAt = 0, buttons = emptyList(), video = true),
+            "route" to route(), "route-white" to route().copy(picture = mark(Color.WHITE)), "route-color" to route().copy(picture = mark(Color.WHITE, 0xFF1B7F4B.toInt()), arrival = "", buttons = emptyList()), "route-hidden" to route().copy(picture = null, icon = null, brief = "", title = "", text = "", arrival = "", buttons = emptyList()),
+            "route-long" to route().copy(brief = "toward Seongnam-daero 1234beon-gil", title = long, text = long, arrival = "Arrive tomorrow at 12:39 a.m. (GMT+9)", buttons = apps("안내를 지금 바로 끝내기", "다른 길로 다시 찾아보기", "소리 끄기", "넷째")),
+            "track" to delivery(), "track-title" to delivery().copy(brief = "", percent = -1, picture = mark(Color.WHITE, 0xFFE0A03D.toInt(), app.punchring.R.drawable.ic_notice), arrival = ""), "task" to download(), "task-end" to download(100).copy(title = "아주긴파일이름".repeat(8) + ".mp4"), "task-hidden" to download().copy(title = "", text = "", buttons = emptyList()),
+        )
+    }
+
+    @Test fun livePills() {
+        overlay.show()
+        val want = mapOf("call-in" to "한지우", "call-in-hidden" to "전화가 왔어요", "call-on" to "3:12", "call-on-hour" to "1:02:05", "call-on-no-time" to "통화 중", "call-on-hidden" to "3:12", "call-on-bare" to "영상 통화 중",
+            "route" to "300 m", "route-hidden" to "산책지도", "track" to "12분", "track-title" to "라이더가 달빛분식에서 출발했어요", "task" to "37%", "task-hidden" to "37%")
+        val shots = lives().mapIndexed { i, (name, x) -> put(x); want[name]?.let { assertEquals(name, it, words("pillText")) }; inside(name); snap(56, light = i % 2 == 0) }
+        sheet(shots, 3, "live-1-pills")
+        for (s in listOf(BarShape.BOX, BarShape.BARE)) { Prefs(service).barShape = s; sheet(lives().flatMap { (_, x) -> put(x); listOf(true, false).map { snap(56, it) } }, 4, "live-1-pills-${s.name.lowercase()}") }
+        Prefs(service).textColor = Color.BLACK; sheet(lives().map { (_, x) -> put(x); snap(56, light = true) }, 4, "live-1-pills-bare-black")
+    }
+
+    @Test fun liveCards() {
+        overlay.show()
+        val shots = lives().map { (name, x) ->
+            put(x, music()); bar.expand(); idle(400); inside(name); lay()
+            for (v in asks) {
+                assertTrue("$name ${v.text} 누르는 곳", v.height >= 48 * service.resources.displayMetrics.density - 1 && v.width >= 48 * service.resources.displayMetrics.density)
+                assertEquals("android.widget.Button", v.createAccessibilityNodeInfo().className)
+                if (x is Live.Call && name != "call-in-apps") assertTrue("$name ${v.text} 가 다 보인다", v.layout.getEllipsisCount(0) == 0)
+            }
+            assertTrue("$name 단추는 셋까지", asks.size <= 3)
+            assertTrue("$name 제목이 비지 않는다", words("title").isNotEmpty())
+            snap(270, light = true).also { bar.collapse(); idle(400) }
+        }
+        sheet(shots, 5, "live-2-cards")
+    }
+
+    /** 여러 장을 한 장에 모아 [columns] 줄로 */
+    private fun sheet(shots: List<Bitmap>, columns: Int, name: String) {
+        val k = 0.6f; val w = (shots[0].width * k).toInt(); val h = (shots[0].height * k).toInt()
+        val b = Bitmap.createBitmap((w + 12) * columns, (h + 12) * ((shots.size + columns - 1) / columns), Bitmap.Config.ARGB_8888)
+        val c = Canvas(b); c.drawColor(0xFF7F8893.toInt())
+        shots.forEachIndexed { i, x -> c.drawBitmap(x, null, android.graphics.Rect(0, 0, w, h).apply { offset(i % columns * (w + 12), i / columns * (h + 12)) }, Paint(Paint.FILTER_BITMAP_FLAG)) }
+        save(b, name)
+    }
+
+    /** 단추는 보이는 차례가 아니라 알림에 달린 차례로 core 에 간다. 빈 곳은 그 화면을 연다 */
+    @Test fun liveButtons() {
+        overlay.show(); idle(2000)
+        put(ringingCall()); bar.expand(); idle(400); lay()
+        assertEquals("거절은 왼쪽, 받기는 오른쪽", listOf("거절", "받기"), asks.map { it.contentDescription.toString() })
+        assertTrue("떨어져 있다", asks[1].left - asks[0].right >= 24 * service.resources.displayMetrics.density)
+        poke(mid(asks[0]), 1000); poke(mid(asks[1]), 1000)
+        assertEquals(listOf("press call 1", "press call 0"), calls); calls.clear()
+        put(route().copy(buttons = apps("가", "나", "다", "라"))); idle(1000)
+        assertEquals("전화가 끊기면 접힌다", false, bar.expanded)
+        bar.expand(); idle(400); lay()
+        assertEquals(listOf("가", "나", "다"), asks.map { it.text.toString() })
+        poke(mid(asks[2]), 1000); asks[1].performClick(); idle(1000)
+        assertEquals(listOf("press nav 2", "press nav 1"), calls); calls.clear()
+        assertTrue(bar.expanded)
+        poke(mid(view("title"))); idle(400)
+        assertEquals("빈 곳", listOf("open nav"), calls); assertFalse(bar.expanded); calls.clear()
+        for (x in listOf(ringingCall(), call(), delivery(), download())) { put(x); bar.expand(); idle(1000); lay(); poke(mid(view("title")), 1000) }
+        assertEquals(listOf("open call", "open call", "open food", "open file"), calls)
+    }
+
+    /** 두 번 눌러도 한 번. 받자마자 같은 자리에 들어선 끊기도, 딴 거리로 바뀐 카드의 빈 곳도 바로는 안 눌린다 */
+    @Test fun noSecondPress() {
+        overlay.show(); idle(2000)
+        put(ringingCall(), music()); bar.expand(); idle(400); lay()
+        val at = mid(asks[1])
+        poke(at); poke(at)
+        assertEquals("두 번 눌러도 한 번", listOf("press call 0"), calls)
+        idle(1000); put(call(0), music()); shoot("live-3-answered", 230)
+        assertEquals(listOf("끊기"), asks.map { it.contentDescription.toString() })
+        poke(at); asks[0].performClick(); idle(100)
+        assertEquals("막 바뀐 자리의 끊기", listOf("press call 0"), calls); assertTrue(bar.expanded)
+        idle(1000); poke(at)
+        assertEquals("조금 뒤에는 눌린다", listOf("press call 0", "press call 0"), calls); calls.clear()
+        // 누르고 있는 사이 바뀌면 떼도 안 눌린다
+        put(ringingCall(), music()); idle(1000); lay()
+        touch(0, at.first, at.second); put(call(0), music()); idle(1000); touch(1, at.first, at.second); idle(100)
+        assertTrue("누르는 도중 바뀐 것: $calls", calls.isEmpty())
+        // 같은 알림에서 전화 건 사람만 바뀌어도 앞사람을 보고 누른 것이 뒷사람에게 가지 않는다
+        put(ringingCall("모르는 번호"), music()); idle(1000); lay()
+        val spam = mid(asks[0]); touch(0, spam.first, spam.second); put(ringingCall("엄마"), music()); touch(1, spam.first, spam.second); idle(100)
+        poke(mid(asks[0])); assertTrue("딴 사람: $calls", calls.isEmpty())
+        // 받으려던 전화를 막 울리기 시작한 타이머가 밀어내지 않는다
+        idle(1000); val done = Live.Timer(endsAt = now, totalMs = 1000, ringing = true)
+        put(ringingCall("엄마"), done, music()); assertEquals("엄마", words("title"))
+        put(call(0), done, music()); idle(1000)
+        // 상대가 끊으면 접힌다. 바깥을 누르는 것은 언제나 듣는다
+        Hub.setLive(listOf(music())); idle(400)
+        assertFalse(bar.expanded); assertEquals("밤편지", words("pillText"))
+        put(delivery(), music()); bar.expand(); idle(1000); lay(); Hub.setLive(listOf(music())); idle(); lay()
+        poke(mid(view("play"))); assertTrue("딴 거리로 막 바뀐 카드", calls.isEmpty() && bar.expanded)
+        touch(android.view.MotionEvent.ACTION_OUTSIDE, 0f, 0f); idle(400); assertFalse(bar.expanded)
+    }
+
+    /** 1초에 여러 번 바뀌는 내려받기: 단추도 그림도 그대로고, 누르던 손짓이 살아 있다 */
+    @Test fun steadyProgress() {
+        overlay.show(); idle(2000)
+        put(download(1)); bar.expand(); idle(400); lay()
+        val held = asks.toList(); val picture = (view("art") as android.widget.ImageView).drawable; val at = mid(asks[0]); val box = (bar.layoutParams as WindowManager.LayoutParams).run { listOf(x, y, width, height) }
+        touch(0, at.first, at.second)
+        for (p in 2..99) {
+            put(download(p))
+            assertEquals("$p%", words("pillText")); assertEquals("$p%", words("total")); assertEquals(p * 10, (view("progress") as android.widget.ProgressBar).progress)
+        }
+        asks.zip(held).forEach { (a, b) -> assertSame(b, a) }; assertSame(picture, (view("art") as android.widget.ImageView).drawable)
+        assertEquals("카드 크기도 그대로", box, (bar.layoutParams as WindowManager.LayoutParams).run { listOf(x, y, width, height) })
+        touch(1, at.first, at.second); idle(100)
+        assertEquals(listOf("press file 0"), calls)
+        // 바탕 없는 바로 바꾸면 값이 그대로여도 그림 색은 따라온다
+        bar.collapse(); idle(400); put(route())
+        for ((shape, ink) in listOf(BarShape.BARE to Color.BLACK, BarShape.PILL to Color.WHITE)) { Prefs(service).apply { barShape = shape; textColor = Color.BLACK }; idle(100); assertEquals(ink, (view("pillIcon") as android.widget.ImageView).imageTintList!!.defaultColor) }
+    }
+
+    /** 저절로 펼치지 않는다. 펼쳐 놓은 카드에는 걸려 온 전화가 바로 들어오되, 밀어서 딴 것을 보면 되돌리지 않는다 */
+    @Test fun callWhileOpen() {
+        overlay.show(); idle(2000)
+        put(music(), download()); put(ringingCall(), music(), download())
+        assertFalse("저절로 안 펼친다", bar.expanded); assertEquals("한지우", words("pillText"))
+        put(music(), download()); bar.expand(); idle(400); lay()
+        put(download(), music()); assertEquals("차례가 바뀌어도 보던 것", "밤편지", words("title")); assertEquals("2/2", words("count"))
+        put(ringingCall(), download(), music()); shoot("live-3-call-while-open", 230)
+        assertEquals("한지우", words("title")); assertEquals("1/3", words("count"))
+        poke(mid(asks[1])); assertTrue("음악을 누르려던 손가락이 전화를 받지 않는다", calls.isEmpty())
+        idle(1000); swipe(-300f, 0f); assertEquals("파일함", words("source"))
+        put(ringingCall(), download(80), music()); assertEquals("되돌리지 않는다", "파일함", words("source"))
+        Hub.setLive(listOf(ringingCall(), Live.Timer(endsAt = now, totalMs = 1000, ringing = true), download(81))); idle()
+        assertEquals("막 울리기 시작한 타이머도 바로", "타이머", words("source"))
+        // 목록을 보는 중이면 목록 그대로, 접으면 전화
+        bar.collapse(true); put(music()); bar.openShelf(many); idle(400); put(ringingCall(), music()); idle()
+        assertEquals("쌓인 알림", words("source")); assertEquals(View.GONE, view("asks").visibility)
+        bar.collapse(); idle(400); assertEquals("한지우", words("pillText"))
+    }
+
+    /** 통화 시간은 접었을 때도 흐르고, 읽어 주는 말에 걸려 온 전화와 진행이 들어간다 */
+    @Test fun callClockAndSpeech() {
+        overlay.show(); put(call(58)); assertEquals("0:58", words("pillText"))
+        idle(3100); assertEquals("1:01", words("pillText")); assertEquals("1:01", words("body")); assertEquals("한지우", words("title"))
+        overlay.setHidden(true); idle(60_000); overlay.setHidden(false); idle(); assertEquals("2:01", words("pillText"))
+        put(call().copy(startedAt = 0)); assertEquals("통화 중", words("pillText")); assertEquals("통화 중", words("body"))
+        put(ringingCall()); assertEquals("전화가 왔어요, 한지우. 누르면 펼쳐요", bar.contentDescription)
+        put(ringingCall("")); assertEquals("전화, 전화가 왔어요. 누르면 펼쳐요", bar.contentDescription)
+        put(delivery()); assertEquals("새참배달, 라이더가 달빛분식에서 출발했어요, 김밥 두 줄, 떡볶이, 오후 7:05 도착 예정, 12분", view("card").contentDescription)
+        put(download()); assertEquals("파일함, 제주도 가족사진.zip, 111MB / 300MB, 37%", view("card").contentDescription)
     }
 }

@@ -181,7 +181,7 @@ class ScreenShots {
     @Test fun switches() {
         val keys = mapOf(
             R.string.set_show_ring to "enabled", R.string.set_signal to "dots", R.string.set_split to "split_home", R.string.set_split_tall to "split_tall", R.string.set_backdrop to "match_backdrop",
-            R.string.set_bar_on to "bar", R.string.set_bar_music to "bar_music", R.string.set_bar_wave to "bar_wave", R.string.set_bar_notice to "bar_notice", R.string.set_swipe to "swipe_clears", R.string.set_bar_charging to "bar_charging", R.string.set_bar_recording to "bar_recording",
+            R.string.set_bar_on to "bar", R.string.set_bar_music to "bar_music", R.string.set_bar_wave to "bar_wave", R.string.set_bar_notice to "bar_notice", R.string.set_bar_call to "bar_call", R.string.set_bar_route to "bar_route", R.string.set_bar_progress to "bar_progress", R.string.set_swipe to "swipe_clears", R.string.set_bar_charging to "bar_charging", R.string.set_bar_recording to "bar_recording",
             R.string.set_gauge to "gauge", R.string.set_mode to "mode_blip", R.string.set_privacy to "privacy",
             R.string.set_timer_ring to "timer_ring", R.string.set_timer_sound to "timer_sound", R.string.set_timer_vibrate to "timer_vibrate", R.string.set_timer_flash to "timer_flash",
             R.string.set_finance to "hide_finance", R.string.set_landscape to "hide_landscape", R.string.set_upside_down to "hide_upside_down", R.string.set_games to "hide_games", R.string.set_videos to "hide_videos", R.string.set_burn to "anti_burn", R.string.set_night to "dim_night",

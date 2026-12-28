@@ -17,8 +17,8 @@ android {
         applicationId = "app.punchring"
         minSdk = 33
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.3.0"
+        versionCode = 6
+        versionName = "0.4.0"
     }
     signingConfigs {
         create("sideload") {  // 직접 설치용 키. 레포 밖(~/keys)에 둔다

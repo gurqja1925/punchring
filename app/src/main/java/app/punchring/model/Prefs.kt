@@ -105,6 +105,9 @@ class Prefs(context: Context, private val home: Boolean = false, private val tal
     var hideUpsideDown by Bool("hide_upside_down", false)   // 안쪽(main) 화면을 거꾸로 돌렸을 때
     var hideGames by Bool("hide_games", false)
     var hideVideos by Bool("hide_videos", false)
+    var barCall by Bool("bar_call", true)             // 전화
+    var barRoute by Bool("bar_route", true)           // 길 안내
+    var barProgress by Bool("bar_progress", true)     // 배달·내려받기처럼 진행 중인 일
     var swipeClears by Bool("swipe_clears", false)    // 알림 카드를 밀어 치우면 알림창의 알림도 지우기
 
     // ── 링 구역 (링·옆 글자·바) ──

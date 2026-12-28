@@ -32,7 +32,7 @@ object SettingsFile {
         fun words(ok: (String) -> Boolean) = { v: Any -> v is Set<*> && v.all { it is String && ok(it) } }
 
         add(
-            "enabled", "gauge", "privacy", "mode_blip", "bar", "bar_music", "bar_notice", "bar_charging", "hide_finance", "hide_landscape", "dim_night",
+            "enabled", "gauge", "privacy", "mode_blip", "bar", "bar_music", "bar_notice", "bar_charging", "bar_call", "bar_route", "bar_progress", "hide_finance", "hide_landscape", "dim_night",
             "timer_sound", "timer_vibrate", "timer_flash", "hide_upside_down", "hide_games", "hide_videos", "swipe_clears",
             "anti_burn", "timer_ring", "match_backdrop", "bar_wave", "bar_recording", "split_home", "split_tall", "fit_kept",
         ) { it is Boolean }

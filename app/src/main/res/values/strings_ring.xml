@@ -122,6 +122,16 @@
     <string name="bar_low">%1$d%% 남음</string>
     <string name="bar_low_title">배터리 %1$d%% 남음</string>
     <string name="bar_low_help">충전기를 꽂아 주세요</string>
+    <string name="bar_call">전화</string>
+    <string name="bar_call_in">전화가 왔어요</string>
+    <string name="bar_video_in">영상 통화가 왔어요</string>
+    <string name="bar_call_on">통화 중</string>
+    <string name="bar_video_on">영상 통화 중</string>
+    <string name="bar_answer">받기</string>
+    <string name="bar_decline">거절</string>
+    <string name="bar_hang_up">끊기</string>
+    <string name="bar_route">길 안내 중</string>
+    <string name="bar_ongoing">진행 중</string>
     <string name="bar_count">%1$d개 중 %2$d번째</string>
     <string name="bar_step">다음 거리</string>
     <string name="bar_say">%1$s, %2$s. 누르면 펼쳐요</string>

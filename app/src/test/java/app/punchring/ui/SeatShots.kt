@@ -205,13 +205,56 @@ class SeatShots : Rig() {
         val b = Bitmap.createBitmap(1200, gap + tall + line, Bitmap.Config.ARGB_8888); val c = Canvas(b)
         c.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, 1200f, b.height.toFloat(), 0xFFBBD3E6.toInt(), 0xFFF1E3D3.toInt(), Shader.TileMode.CLAMP) })
         val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF16181C.toInt(); textSize = 26f; textAlign = Paint.Align.CENTER }
-        fun put(shot: Bitmap, x: Int, y: Int, high: Int, name: String) {
-            c.save(); c.clipPath(Path().apply { addRoundRect(x.toFloat(), y.toFloat(), x + wide.toFloat(), y + high.toFloat(), 32f, 32f, Path.Direction.CW) })
-            c.translate(x.toFloat(), y.toFloat()); c.scale(zoom, zoom); c.drawBitmap(shot, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG)); c.restore()
-            c.drawText(name, x + wide / 2f, y + high + 39f, ink)
-        }
+        fun put(shot: Bitmap, x: Int, y: Int, high: Int, name: String) = c.frame(shot, x, y, wide, high, name, ink)
         put(corner, gap, gap, half, "화면 왼쪽 위에 놓은 링"); put(many, gap, gap + half + line, half, "옆과 아래에 여러 글자"); put(card, gap * 2 + wide, gap, tall, "링을 누르면 나오는 폰 상태")
         save(b, "doc-new")
+    }
+
+    private fun Canvas.frame(shot: Bitmap, x: Int, y: Int, wide: Int, high: Int, name: String, ink: Paint) {
+        val zoom = wide / shot.width.toFloat()
+        save(); clipPath(Path().apply { addRoundRect(x.toFloat(), y.toFloat(), x + wide.toFloat(), y + high.toFloat(), 32f, 32f, Path.Direction.CW) })
+        translate(x.toFloat(), y.toFloat()); scale(zoom, zoom); drawBitmap(shot, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG)); restore()
+        drawText(name, x + wide / 2f, y + high + 39f, ink)
+    }
+
+    /** README 에 싣는 그림: 진행 중인 일의 알약과 카드 */
+    @Test fun docLive() {
+        Prefs(service).apply { leftItems = listOf(); rightItems = listOf() }
+        on(narrow); idle(100)
+        val wide = 564; val gap = 24; val line = 60; val low = 52; val highs = listOf(198, 230)     // 줄마다 카드 키
+        val shots = listOf(Triple(ringingCall().copy(photo = face), "걸려 온 전화", true), Triple(call().copy(photo = face), "통화", false), Triple(route(), "길 안내", false), Triple(delivery(), "배달", true)).mapIndexed { i, (x, name, light) ->
+            Hub.setLive(listOf(x)); idle(); val pill = snap(low, light); bar.expand(); idle(400); val card = snap(highs[i / 2], light); bar.collapse(true); idle(); Triple(pill, card, name)
+        }
+        fun px(dp: Int) = (dp * d * wide / w).toInt()
+        val b = Bitmap.createBitmap(1200, gap + highs.sumOf { px(low) + 12 + px(it) + line }, Bitmap.Config.ARGB_8888); val c = Canvas(b)
+        c.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, 1200f, b.height.toFloat(), 0xFFBBD3E6.toInt(), 0xFFF1E3D3.toInt(), Shader.TileMode.CLAMP) })
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF16181C.toInt(); textSize = 26f; textAlign = Paint.Align.CENTER }
+        shots.forEachIndexed { i, (pill, card, name) ->
+            val x = gap + i % 2 * (wide + gap); val y = gap + highs.take(i / 2).sumOf { px(low) + 12 + px(it) + line }; val high = highs[i / 2]
+            c.frame(pill, x, y, wide, px(low), "", ink); c.frame(card, x, y + px(low) + 12, wide, px(high), name, ink)
+        }
+        save(b, "doc-live")
+    }
+
+    /** 전화·길 안내·진행의 알약과 카드가 어느 자리, 어느 말, 큰 글자에서도 안 잘린다 */
+    @Test fun liveCards() {
+        for (scale in listOf(1f, 1.5f)) for (lang in listOf("ko-rKR", "en-rUS")) for (s in listOf(narrow, out, land, tall, tallRight, turned)) for (mount in if (s in listOf(narrow, land)) Mount.entries else listOf(Mount.CAMERA)) {
+            RuntimeEnvironment.setFontScale(scale); Prefs(service).mount = mount; on(s, lang)
+            for (place in CardPlace.entries) for (x in listOf(ringingCall(), call(), route(), delivery(), download())) {
+                Prefs(service).cardPlace = place; Hub.setLive(listOf(x, notice())); idle()
+                val name = "$lang $scale ${s.name} $mount $place ${x.id}"
+                inScreen("$name 알약"); if (scale == 1f && lang == "ko-rKR" && place == CardPlace.OVER_RING && x.id in listOf("nav", "call")) shoot("live-4-pill-${s.name}-${mount.name.lowercase()}-${x.id}${if ((x as? Live.Call)?.incoming == true) "-in" else ""}", if (s in listOf(narrow, out, land)) 60 else (h / d).toInt())
+                bar.expand(); idle(400); inScreen("$name 카드")
+                val v = windows()[1]; val p = params(1); v.measure(View.MeasureSpec.makeMeasureSpec(p.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(p.height, View.MeasureSpec.EXACTLY)); v.layout(0, 0, p.width, p.height)
+                val asks = org.robolectric.util.ReflectionHelpers.getField<android.view.ViewGroup>(bar, "asks"); val card = asks.parent as View
+                assertTrue("$name 단추가 카드 안", asks.childCount > 0 && asks.bottom <= card.height - 16 * d + 1)
+                if (scale == 1f && lang == "ko-rKR" && (place == CardPlace.OVER_RING || s == tall) && x.id in listOf("call", "nav")) shoot("live-4-${s.name}-${mount.name.lowercase()}-${place.name.lowercase()}-${x.id}${if ((x as? Live.Call)?.incoming == true) "-in" else ""}", if (s in listOf(narrow, out, land)) 260 else (h / d).toInt())
+                if (scale == 1.5f && lang == "en-rUS" && s == narrow && mount == Mount.CAMERA && place == CardPlace.OVER_RING) shoot("live-5-big-en-${x.id}${if ((x as? Live.Call)?.incoming == true) "-in" else ""}", 340)
+                bar.collapse(true); idle()
+            }
+            Hub.setLive(emptyList()); idle()
+        }
+        RuntimeEnvironment.setFontScale(1f)
     }
 
     @Test fun barRows() {

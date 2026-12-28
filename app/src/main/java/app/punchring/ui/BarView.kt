@@ -12,10 +12,13 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.SystemClock
+import android.text.SpannableString
 import android.text.TextUtils
+import android.text.style.ImageSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -39,6 +42,7 @@ import app.punchring.model.CardPlace
 import app.punchring.model.Hub
 import app.punchring.model.Knob
 import app.punchring.model.Live
+import app.punchring.model.LiveButton
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -143,9 +147,9 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         progressDrawable = context.getDrawable(R.drawable.bar_progress); max = 1000; minHeight = dp(4); maxHeight = dp(4)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    private val passed = context.text("", 12f, INK2).apply { fontFeatureSettings = "tnum" }
-    private val total = context.text("", 12f, INK2).apply { fontFeatureSettings = "tnum" }
-    private val times = LinearLayout(context).apply { addView(passed, LinearLayout.LayoutParams(0, -2, 1f)); addView(total) }
+    private val passed = context.text("", 12f, INK2).apply { fontFeatureSettings = "tnum"; line() }
+    private val total = context.text("", 12f, INK2).apply { fontFeatureSettings = "tnum"; line(); maxWidth = dp(170) }
+    private val times = LinearLayout(context).apply { addView(passed, LinearLayout.LayoutParams(0, -2, 1f)); addView(total, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) }) }
     private val play = button(R.drawable.ic_pause, R.string.bar_pause, 56, true) { Hub.actions?.togglePlay() }
     private val shuffle = button(R.drawable.ic_ring_shuffle, R.string.bar_shuffle, 48, false) { Hub.actions?.toggleShuffle() }
     private val repeat = button(R.drawable.ic_ring_repeat, R.string.bar_repeat, 48, false) { Hub.actions?.cycleRepeat() }
@@ -164,6 +168,8 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
     private val timerRow = LinearLayout(context).apply {
         for (v in listOf(cancel, extend, hold, stop)) addView(v, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4); marginEnd = dp(4) })
     }
+    private val asks = LinearLayout(context).apply { isBaselineAligned = false }      // 전화와 진행 카드의 단추
+    private var asked: Any? = null                // 지금 만들어 놓은 단추
     private val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val list = ScrollView(context).apply { addView(rows); overScrollMode = OVER_SCROLL_NEVER; isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(dp(16)) }
     private val card = object : LinearLayout(context) {
@@ -190,6 +196,7 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         addView(times, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
         addView(timerRow, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(14); marginStart = -dp(4); marginEnd = -dp(4) })
+        addView(asks, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14); marginStart = -dp(4); marginEnd = -dp(4) })
         addView(list, LinearLayout.LayoutParams(-1, -2).apply { marginStart = -dp(8); marginEnd = -dp(8) })   // 줄의 누르는 바탕만큼 넓혀 아이콘이 제목과 나란하게
         setOnClickListener { if (!sheet) current?.let { if (it !is Live.Timer && it !is Live.Recording) Hub.actions?.open(it) }; collapse() }
     }
@@ -207,7 +214,7 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
     /** 바 모양과 카드 자리. [ink] 는 바탕 없는 바의 글자 색 */
     fun dress(shape: BarShape, spot: CardPlace, wave: Boolean, ink: Int) {
         if (shape == this.shape && spot == this.spot && wave == this.wave && ink == bareInk) return
-        this.shape = shape; this.spot = spot; this.wave = wave; bareInk = ink
+        this.shape = shape; this.spot = spot; this.wave = wave; bareInk = ink; drawn = null
         if (showing) bind(current)
     }
 
@@ -330,14 +337,24 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
 
     private val ringing get() = (current as? Live.Timer)?.ringing == true
 
+    /** 카드를 펼쳐 놓았어도 바로 보여야 하는 것 */
+    private fun urgent(x: Live) = x is Live.Call && x.incoming || x is Live.Timer && x.ringing
+
     fun show(list: List<Live>) {
-        items = list
         val now = current
-        val next = list.firstOrNull { it is Live.Timer && it.ringing } ?: when {   // 울리는 타이머는 바로 멈출 수 있게 맨 앞에
+        // 막 온 것만. 옆으로 밀어 딴 거리를 보는 사람을 자꾸 되돌리지 않는다
+        val fresh = list.firstOrNull { x -> urgent(x) && items.none { it.id == x.id && urgent(it) } }
+            .takeUnless { it is Live.Timer && now is Live.Call && now.incoming && list.any { x -> x.id == now.id } }   // 받으려던 전화를 밀어내지 않는다
+        items = list
+        val reading = expanded && !sheet
+        if (reading && fresh == null && now is Live.Call && list.none { it.id == now.id }) { hush(); return collapse() }   // 끊긴 전화의 자리에 딴 거리의 단추가 들어서지 않게
+        val next = when {
             !expanded -> list.firstOrNull()
+            fresh != null -> fresh
             // 펼쳐 읽는 중인 알림은 5초가 지나 목록에서 빠져도 접을 때까지 둔다
             else -> list.firstOrNull { it.id == now?.id } ?: (now as? Live.Notice).takeIf { !sheet } ?: list.firstOrNull()
         }
+        if (reading && asksKey(next) != asksKey(now)) hush()
         bind(next)
     }
 
@@ -383,10 +400,12 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         val timer = (item as? Live.Timer).takeIf { !sheet }
         head.visibility = shown(!sheet)
         list.visibility = shown(sheet)
-        progress.visibility = shown((timer != null && !timer.ringing) || (music != null && music.durationMs > 0))
-        times.visibility = shown(music != null && music.durationMs > 0)
+        val ongoing = (item as? Live.Ongoing).takeIf { !sheet }
+        progress.visibility = shown((timer != null && !timer.ringing) || (music != null && music.durationMs > 0) || (ongoing != null && ongoing.percent >= 0))
+        times.visibility = shown((music != null && music.durationMs > 0) || (ongoing != null && passed.text.length + total.text.length > 0))
         controls.visibility = shown(music != null)
         timerRow.visibility = shown(timer != null)
+        asks.visibility = shown(!sheet && asksOf(item).isNotEmpty())
         body.visibility = shown(body.text.isNotEmpty())
         art.visibility = shown(item !is Live.Timer && item !is Live.Recording)
         if (!sheet) {
@@ -396,10 +415,10 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         }
         val bare = shape == BarShape.BARE
         for (v in listOf(pillText, pillClock)) v.setTextColor(if (bare) bareInk else INK)
-        if (bare && pillIcon.imageTintList?.defaultColor == Color.WHITE) pillIcon.imageTintList = ColorStateList.valueOf(bareInk)
+        if (bare && (pillIcon.imageTintList?.defaultColor == Color.WHITE || item is Live.Call)) pillIcon.imageTintList = ColorStateList.valueOf(bareInk)
         clockTick.run()
-        contentDescription = if (expanded || item == null) null else if (ringing) str(R.string.ring_say_ringing) else str(R.string.bar_say, source.text, pillText.text)
-        card.contentDescription = (if (sheet) listOf(source.text) else listOf(source.text, title.text, body.text)).filter { it.isNotEmpty() }.joinToString(", ")
+        contentDescription = if (expanded || item == null) null else if (ringing) str(R.string.ring_say_ringing) else str(R.string.bar_say, if (item is Live.Call && item.incoming && item.name.isNotEmpty()) state(item) else source.text, pillText.text)
+        card.contentDescription = (if (sheet) listOf(source.text) else listOf(source.text, title.text, body.text) + if (ongoing != null) listOf(passed.text, total.text) else emptyList()).filter { it.isNotEmpty() }.joinToString(", ")
         arrange()
     }
 
@@ -410,6 +429,9 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         body.maxLines = if (music) 1 else 5
         title.textSize = if ((item is Live.Timer && !item.ringing) || item is Live.Recording) 34f else 17f
         head.gravity = if (item is Live.Notice) Gravity.TOP else Gravity.CENTER_VERTICAL
+        for (v in listOf(passed, total)) v.textSize = if (music) 12f else 14f
+        total.setTextColor(if (music) INK2 else INK)
+        fillAsks(item)
         when (item) {
             is Live.Music -> {
                 source.text = str(R.string.bar_music)
@@ -425,12 +447,7 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
             }
             is Live.Notice -> {
                 source.text = item.appName
-                icon(null, R.drawable.ic_notice)
-                item.icon?.let { d ->
-                    // 같은 그림을 두 곳에 쓰면 크기가 섞이니 하나는 새로 만든다
-                    pillIcon.imageTintList = null; art.imageTintList = null; art.background = null; art.setPadding(0, 0, 0, 0)
-                    pillIcon.setImageDrawable(d); art.setImageDrawable(d.constantState?.newDrawable(resources) ?: d)
-                }
+                pictures(item.icon, item.icon, R.drawable.ic_notice)
                 pillText.text = item.title.ifEmpty { item.appName }
                 title.text = item.title.ifEmpty { str(R.string.bar_new_notice) }
                 body.text = item.text.ifEmpty { if (item.title.isEmpty()) str(R.string.bar_hidden_text) else "" }
@@ -450,18 +467,92 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
             }
             is Live.Charging -> {
                 source.text = str(R.string.bar_charge)
-                icon(null, R.drawable.ic_bolt, 0xFF5BE08E.toInt())
+                icon(null, R.drawable.ic_bolt, GO)
                 pillText.text = if (item.watts > 0) watts(item.watts) else str(R.string.bar_charging_now)
                 title.text = if (item.watts > 0) str(R.string.bar_charging_watts, watts(item.watts)) else str(R.string.bar_charging_now)
                 body.text = if (item.minutesToFull > 0) str(R.string.bar_full_in, minutes(context, item.minutesToFull)) else ""
             }
             is Live.LowBattery -> {
                 source.text = str(R.string.bar_battery)
-                icon(null, R.drawable.ic_battery_low, 0xFFFF7A70.toInt())
+                icon(null, R.drawable.ic_battery_low, NO)
                 pillText.text = str(R.string.bar_low, item.percent)
                 title.text = str(R.string.bar_low_title, item.percent); body.text = str(R.string.bar_low_help)
             }
+            is Live.Call -> {
+                source.text = item.appName.ifEmpty { str(R.string.bar_call) }
+                pictures(null, item.photo ?: item.icon, if (item.video) R.drawable.ic_ring_video else R.drawable.ic_ring_call, if (item.incoming) GO else Color.WHITE, crop = item.photo != null)
+                val said = if (item.incoming || item.startedAt == 0L) state(item) else clock(SystemClock.elapsedRealtime() - item.startedAt)
+                pillText.text = if (item.incoming) item.name.ifEmpty { said } else said
+                title.text = item.name.ifEmpty { state(item) }
+                body.text = if (said == title.text) "" else said
+            }
+            is Live.Ongoing -> {
+                val kind = str(if (item.kind == Live.Ongoing.Kind.ROUTE) R.string.bar_route else R.string.bar_ongoing)
+                val done = if (item.percent >= 0) "${item.percent}%" else ""
+                source.text = item.appName.ifEmpty { kind }
+                pictures(if (item.kind == Live.Ongoing.Kind.ROUTE) item.picture ?: item.icon else item.icon, item.picture ?: item.icon, if (item.kind == Live.Ongoing.Kind.ROUTE) R.drawable.ic_ring_route else R.drawable.ic_ring_ongoing)
+                title.text = item.title.ifEmpty { item.text }.ifEmpty { kind }
+                body.text = if (item.title.isNotEmpty()) item.text else if (item.text.isEmpty()) str(R.string.bar_hidden_text) else ""
+                passed.text = item.arrival
+                // 알약에만 있던 짧은 글이 카드를 펼쳤다고 사라지지 않게. 이미 다른 줄에 있으면 두 번 쓰지 않는다
+                total.text = item.brief.takeIf { b -> item.kind != Live.Ongoing.Kind.TASK && b.isNotEmpty() && listOf(item.title, item.text, item.arrival).none { b in it } } ?: done
+                pillText.text = (if (item.kind == Live.Ongoing.Kind.TASK) done else "").ifEmpty { item.brief }.ifEmpty { item.title }.ifEmpty { item.appName }.ifEmpty { kind }
+                progress.progress = item.percent * 10
+            }
         }
+    }
+
+    private fun state(c: Live.Call) = str(if (c.incoming) (if (c.video) R.string.bar_video_in else R.string.bar_call_in) else if (c.video) R.string.bar_video_on else R.string.bar_call_on)
+
+    private fun asksOf(x: Live?) = when (x) { is Live.Call -> x.buttons; is Live.Ongoing -> x.buttons; else -> emptyList() }
+
+    /** 이것이 바뀌면 단추가 딴 뜻이 된다. 같은 알림에서 전화 건 사람만 바뀌기도 한다. 통화 중에는 이름 칸에 시간을 쓰는 앱이 있어 안 본다 */
+    private fun asksKey(x: Live?) = listOf(x?.id, (x as? Live.Call)?.takeIf { it.incoming }?.name, asksOf(x))
+
+    /** 단추 셋까지. 거절은 왼쪽 끝, 받기는 오른쪽 끝에 떨어뜨린다. 값만 바뀌었으면 누르고 있는 단추를 그대로 둔다 */
+    private fun fillAsks(item: Live) {
+        val all = asksOf(item)
+        if (asksKey(item) == asked) return
+        asked = asksKey(item)
+        asks.removeAllViews()
+        val some = all.withIndex().sortedBy { it.value.kind == LiveButton.Kind.APP }.take(3).sortedBy { it.value.kind == LiveButton.Kind.ANSWER }
+        val far = some.any { it.value.kind == LiveButton.Kind.ANSWER }
+        for ((n, b) in some.withIndex()) asks.addView(ask(b.index, b.value), LinearLayout.LayoutParams(0, dp(if (b.value.kind == LiveButton.Kind.APP) 48 else 56), 1f).apply {
+            marginStart = dp(if (far && n > 0) 16 else 4); marginEnd = dp(if (far && n < some.lastIndex) 16 else 4)
+        })
+    }
+
+    private fun ask(at: Int, b: LiveButton): View {
+        val (label, icon, color) = when (b.kind) {
+            LiveButton.Kind.ANSWER -> Triple(R.string.bar_answer, R.drawable.ic_ring_call, GO)
+            LiveButton.Kind.DECLINE -> Triple(R.string.bar_decline, R.drawable.ic_ring_hang_up, NO)
+            LiveButton.Kind.HANG_UP -> Triple(R.string.bar_hang_up, R.drawable.ic_ring_hang_up, NO)
+            LiveButton.Kind.APP -> return action(b.label, false) { press(at) }.apply { ellipsize = TextUtils.TruncateAt.END; setAutoSizeTextTypeUniformWithConfiguration(12, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP) }
+        }
+        return action(label, true) { press(at) }.apply {
+            background = ripple(color, 28)
+            contentDescription = text
+            val d = context.getDrawable(icon)!!.mutate().apply { setTint(Color.BLACK); setBounds(0, 0, dp(22), dp(22)) }
+            // 그림이 줄 높이를 늘려 글이 처지지 않게 폭만 차지한다
+            val span = object : ImageSpan(d, ALIGN_CENTER) { override fun getSize(p: Paint, t: CharSequence?, from: Int, to: Int, fm: Paint.FontMetricsInt?) = d.bounds.right }
+            text = SpannableString("   $text").apply { setSpan(span, 0, 1, 0) }
+        }
+    }
+
+    private var quietUntil = 0L
+    private var deaf = false
+    /** 잠깐 누름을 안 받는다. 두 번 누른 것이 두 번 먹거나, 받기 자리에 막 들어선 끊기가 눌리지 않게 */
+    private fun hush() { quietUntil = SystemClock.uptimeMillis() + 800 }
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_OUTSIDE) deaf = e.actionMasked == MotionEvent.ACTION_DOWN && SystemClock.uptimeMillis() < quietUntil
+        return deaf || super.dispatchTouchEvent(e)
+    }
+
+    private fun press(button: Int) {
+        if (SystemClock.uptimeMillis() < quietUntil) return      // 손가락이 아니라 TalkBack 으로 누른 것
+        hush()
+        current?.let { Hub.actions?.press(it, button) }
     }
 
     /** 앱이 안 받는 단추는 없애되, 하나만 받으면 재생 단추가 가운데 남게 빈자리를 둔다. 켜짐은 색 말고 바탕으로도 보인다 */
@@ -535,13 +626,43 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         setOnClickListener { Hub.actions?.open(n); collapse() }
     }
 
-    private fun TextView.line() = apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-
     private fun ago(at: Long): String = ((System.currentTimeMillis() - at) / 60_000).toInt().let {
         when { it < 1 -> str(R.string.ago_now); it < 60 -> str(R.string.ago_minutes, it); it < 1440 -> str(R.string.ago_hours, it / 60); else -> str(R.string.ago_days, it / 1440) }
     }
 
+    private var drawn: Any? = null                // 지금 알약과 카드에 넣어 놓은 그림
+
+    /** 앱이 준 그림을 알약([small])과 카드([big])에. 없으면 [fallback]. 값만 바뀌는 거리에서는 그대로 둔다 */
+    private fun pictures(small: Drawable?, big: Drawable?, fallback: Int, tint: Int = Color.WHITE, crop: Boolean = false) {
+        val key = listOf(small, big, fallback, tint)
+        if (key == drawn) return
+        icon(null, fallback, tint)
+        drawn = key
+        for ((v, from) in listOf(pillIcon to small, art to big)) {
+            val d = (from ?: continue).constantState?.newDrawable(resources) ?: from     // 같은 그림을 두 곳에 쓰면 크기가 섞인다
+            val flat = flat(d)
+            v.setImageDrawable(d)
+            v.scaleType = if (crop) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+            v.imageTintList = if (flat) ColorStateList.valueOf(Color.WHITE) else null
+            if (v !== art) continue
+            if (!flat) v.background = null
+            dp(if (flat) 6 else 0).let { v.setPadding(it, it, it, it) }
+        }
+    }
+
+    /** 한 색으로 오려 낸 그림(꺾는 화살표 따위)인가. 검은 카드에서 안 보일 수 있어 우리 색을 입힌다 */
+    private fun flat(d: Drawable) = runCatching {
+        val n = 24
+        val b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+        d.setBounds(0, 0, n, n); d.draw(Canvas(b))
+        val ink = IntArray(n * n).also { b.getPixels(it, 0, n, 0, 0, n, n) }.filter { Color.alpha(it) > 200 }.map { listOf(Color.red(it), Color.green(it), Color.blue(it)) }
+        val light = ink.map { it.average() }
+        ink.size in 1..n * n * 6 / 10 && ink.all { it.max() - it.min() < 30 } && (light.max() - light.min() < 40 || light.max() < 110)
+    }.getOrDefault(false)     // 못 그려 보는 그림도 있다. 여기서 죽으면 시스템이 접근성 서비스를 끈다
+
     private fun icon(bitmap: Bitmap?, fallback: Int, tint: Int = Color.WHITE) {
+        drawn = null
+        pillIcon.scaleType = ImageView.ScaleType.CENTER_CROP
         if (bitmap != null) {
             pillIcon.imageTintList = null; art.imageTintList = null
             pillIcon.setImageBitmap(bitmap); art.setImageBitmap(bitmap)
@@ -573,6 +694,12 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
                     clock(on).let { say(it, it) }
                     1000 - on % 1000 + 5
                 }
+                is Live.Call -> {
+                    if (x.incoming || x.startedAt == 0L) return
+                    val on = (now - x.startedAt).coerceAtLeast(0)
+                    clock(on).let { say(it, it, body) }
+                    1000 - on % 1000 + 5
+                }
                 is Live.Music -> {
                     val at = (x.positionMs + if (x.playing) now - x.updatedAt else 0).coerceIn(0, max(0, x.durationMs))
                     progress.progress = if (x.durationMs > 0) (at * 1000 / x.durationMs).toInt() else 0
@@ -586,10 +713,10 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         }
     }
 
-    private fun say(pill: String, full: String) {
-        if (pillText.text.toString() == pill && title.text.toString() == full) return
+    private fun say(pill: String, full: String, at: TextView = title) {
+        if (pillText.text.toString() == pill && at.text.toString() == full) return
         val wider = pillText.text.length != pill.length
-        pillText.text = pill; title.text = full
+        pillText.text = pill; at.text = full
         if (wider && window.width() > 0) arrange()
     }
 
@@ -766,6 +893,8 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
 
     // ── 도우미 ─────────────────────────────────────────────
 
+    private fun TextView.line() = apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+
     private fun round(r: Int) = object : ViewOutlineProvider() {
         override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, v.dp(r).toFloat())
     }
@@ -782,7 +911,9 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         setOnClickListener { click() }
     }
 
-    private fun action(label: Int, main: Boolean, click: () -> Unit) = context.text(context.getString(label), 15f, if (main) Color.BLACK else INK, true).apply {
+    private fun action(label: Int, main: Boolean, click: () -> Unit) = action(context.getString(label), main, click)
+
+    private fun action(label: String, main: Boolean, click: () -> Unit) = context.text(label, 15f, if (main) Color.BLACK else INK, true).apply {
         gravity = Gravity.CENTER
         maxLines = 1
         setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)   // 글자를 크게 쓰는 폰에서도 세 단추가 한 줄에
@@ -797,6 +928,8 @@ class BarView(context: Context, private val onWindow: (Rect) -> Unit, private va
         const val INK2 = 0xFFB4BAC4.toInt()
         const val FIELD = 0xFF2A2E35.toInt()
         const val ALERT = 0xFFFFC46B.toInt()
+        const val GO = 0xFF5BE08E.toInt()
+        const val NO = 0xFFFF7A70.toInt()
     }
 }
 

@@ -122,6 +122,16 @@
     <string name="bar_low">%1$d%% left</string>
     <string name="bar_low_title">Battery at %1$d%%</string>
     <string name="bar_low_help">Plug in your charger</string>
+    <string name="bar_call">Phone</string>
+    <string name="bar_call_in">Incoming call</string>
+    <string name="bar_video_in">Incoming video call</string>
+    <string name="bar_call_on">On a call</string>
+    <string name="bar_video_on">On a video call</string>
+    <string name="bar_answer">Answer</string>
+    <string name="bar_decline">Decline</string>
+    <string name="bar_hang_up">Hang up</string>
+    <string name="bar_route">Navigating</string>
+    <string name="bar_ongoing">In progress</string>
     <string name="bar_count">%2$d of %1$d</string>
     <string name="bar_step">Next item</string>
     <string name="bar_say">%1$s, %2$s. Tap to open</string>

@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
+import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.drawable.Drawable
 import android.media.MediaMetadata
@@ -29,6 +30,7 @@ import app.punchring.model.Prefs
 class NoticeService : NotificationListenerService() {
     private val handler = Handler(Looper.getMainLooper())
     private val known = HashMap<String, Boolean>()           // 이미 떠 있는 알림 → 쌓인 알림으로 세는가. "처음만 알림"의 갱신도 거른다
+    private val closed = HashSet<String>()                   // 바에서 밀어 치운 전화·길 안내·진행 중인 일. 알림이 없어질 때까지 다시 안 띄운다
     private var recording: Pair<String, Live.Recording>? = null   // 화면 녹화 알림의 key
     private var players = emptyList<Player>()
     private val media get() = getSystemService(MediaSessionManager::class.java)
@@ -37,8 +39,10 @@ class NoticeService : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
         known.clear()
+        closed.clear()
         runCatching { activeNotifications.forEach(::note) }
         count()
+        readRunning()
         val me = ComponentName(this, NoticeService::class.java)
         // 붙자마자 허락이 거둬지면 SecurityException 이 난다
         runCatching {
@@ -57,6 +61,7 @@ class NoticeService : NotificationListenerService() {
         runCatching { media.removeOnActiveSessionsChangedListener(sessionsChanged) }
         watch(emptyList())
         LiveCenter.noticesGone()
+        LiveCenter.running(emptyList())
         known.clear()
         count()
         recording = null
@@ -64,7 +69,7 @@ class NoticeService : NotificationListenerService() {
     }
 
     /** 접근성 서비스가 붙었을 때 지금 것을 다시 알린다. */
-    fun refresh() { refreshMusic(); LiveCenter.recording(recording?.second) }
+    fun refresh() { refreshMusic(); LiveCenter.recording(recording?.second); readRunning() }
 
     // ── 알림 ──
 
@@ -76,21 +81,29 @@ class NoticeService : NotificationListenerService() {
         count()
         if (!Hub.serviceOn) return
         val prefs = Prefs(this)
-        if (!prefs.bar || !prefs.barNotice || sbn.packageName == packageName || sbn.packageName in prefs.mutedApps) return
         val rank = Ranking()
         if (!ranking.getRanking(sbn.key, rank)) return
+        val locked = locked()
+        val item = runCatching { running(sbn, rank, locked) }.getOrNull()
+        LiveCenter.running(sbn.key, item.takeIf { sbn.key !in closed })
+        if (item != null && LiveCenter.shows(item, prefs)) return
+        if (!prefs.bar || !prefs.barNotice || sbn.packageName == packageName || sbn.packageName in prefs.mutedApps) return
         if (!wanted(sbn.notification, again, rank.importance, rank.matchesInterruptionFilter())) return
-        read(sbn, rank, locked())?.let(LiveCenter::notice)
+        read(sbn, rank, locked)?.let(LiveCenter::notice)
     }
 
     /** 화면이 꺼지고 몇 초 뒤에야 잠기는 폰이 있어, 꺼져 있으면 잠긴 것으로 친다. */
     private fun locked() = !getSystemService(PowerManager::class.java).isInteractive || getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
-    /** 가릴 것을 가려서 옮긴다. 잠금 화면에 아예 안 나오게 한 알림이면 null */
+    /** 내용을 보여도 되나. 잠금 화면에 아예 안 나오게 한 알림이면 null */
+    private fun open(n: Notification, rank: Ranking, locked: Boolean): Boolean? {
+        val visibility = if (locked) onLock(n.visibility, rank.lockscreenVisibilityOverride) else n.visibility
+        return if (locked && visibility == Notification.VISIBILITY_SECRET) null else !isPrivate(visibility, locked)
+    }
+
+    /** 가릴 것을 가려서 옮긴다. */
     private fun read(sbn: StatusBarNotification, rank: Ranking, locked: Boolean): Live.Notice? {
-        val visibility = if (locked) onLock(sbn.notification.visibility, rank.lockscreenVisibilityOverride) else sbn.notification.visibility
-        if (locked && visibility == Notification.VISIBILITY_SECRET) return null
-        val open = !isPrivate(visibility, locked)
+        val open = open(sbn.notification, rank, locked) ?: return null
         val app = app(sbn.packageName)
         return Live.Notice(
             id = sbn.key, pkg = sbn.packageName,
@@ -101,6 +114,37 @@ class NoticeService : NotificationListenerService() {
             postedAt = sbn.postTime,
         )
     }
+
+    /** 떠 있는 동안 계속 보일 전화·길 안내·진행 중인 일로 옮긴다. 그런 알림이 아니거나 지금 보이면 안 되면 null */
+    private fun running(sbn: StatusBarNotification, rank: Ranking, locked: Boolean): Live? {
+        val n = sbn.notification
+        val pkg = sbn.packageName
+        if (pkg == packageName || isRecording(pkg, n)) return null
+        val call = OngoingRules.isCall(n)
+        if (call && OngoingRules.incoming(n) && !rank.matchesInterruptionFilter()) return null
+        // 삼성 녹음기·헬스는 지울 수 있게 깔려 FLAG_SYSTEM 이 없는 폰이 있다
+        val system = pkg.startsWith("com.sec.") || pkg.startsWith("com.samsung.") || runCatching { packageManager.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM != 0 }.getOrDefault(false)
+        val kind = if (call) null else OngoingRules.kind(pkg, n, system, rank.importance) ?: return null
+        val open = open(n, rank, locked) ?: return null
+        val app = app(pkg)
+        val old = Hub.live.firstOrNull { it.id == sbn.key }
+        return if (kind == null) OngoingRules.call(this, sbn, app?.name ?: pkg, app?.icon, open, locked, old as? Live.Call)
+        else OngoingRules.ongoing(this, sbn, kind, app?.name ?: pkg, app?.icon, open, locked, old as? Live.Ongoing)
+    }
+
+    /** 떠 있는 알림에서 전부 다시 읽는다. 풀린 동안 읽은 내용이 잠금 화면에 남지 않게 잠기거나 풀릴 때도 부른다. 못 읽으면 다 치운다. */
+    fun readRunning() {
+        if (!Hub.serviceOn) return
+        val locked = locked()
+        LiveCenter.running(runCatching {
+            val ranks = currentRanking
+            val rank = Ranking()
+            activeNotifications.filter { it.key !in closed }.sortedBy { it.postTime }
+                .mapNotNull { runCatching { if (ranks.getRanking(it.key, rank)) running(it, rank, locked) else null }.getOrNull() }
+        }.getOrDefault(emptyList()))
+    }
+
+    fun close(key: String) { closed += key }
 
     /** 알림마다 다른 앱의 자원을 새로 열지 않게 둔다. [from] 은 깔린 자리라 앱을 업데이트하면 바뀐다. */
     private class App(val from: String?, val name: String, val icon: Drawable?)
@@ -117,9 +161,10 @@ class NoticeService : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         known -= sbn.key
+        closed -= sbn.key
         count()
         if (recording?.first == sbn.key) { recording = null; LiveCenter.recording(null) }
-        LiveCenter.noticeGone(sbn.key)
+        LiveCenter.noticeGone(sbn.key)      // 전화·진행 중인 일도 id 가 같아 함께 빠진다
     }
 
     /** 떠 있는 알림으로 적고, 전부터 떠 있었는지 돌려준다. */
@@ -144,12 +189,11 @@ class NoticeService : NotificationListenerService() {
         activeNotifications.filter(::stacked).sortedByDescending { it.postTime }.mapNotNull { if (ranks.getRanking(it.key, rank)) read(it, rank, locked) else null }
     }.getOrDefault(emptyList())
 
-    /** 다른 앱이 넣은 값이라 풀다가 실패할 수 있다. */
-    private fun Notification.words(key: String) = runCatching { extras.getCharSequence(key)?.toString() }.getOrNull().orEmpty()
+    private fun active(key: String) = runCatching { getActiveNotifications(arrayOf(key)) }.getOrNull()?.firstOrNull()
 
     fun openNotice(key: String): Boolean {
-        val sbn = runCatching { getActiveNotifications(arrayOf(key)) }.getOrNull()?.firstOrNull() ?: return false
-        if (!launch(sbn.notification.contentIntent)) return false
+        val sbn = active(key) ?: return false
+        if (!launch(sbn.notification.run { contentIntent ?: fullScreenIntent })) return false
         if (sbn.notification.flags and Notification.FLAG_AUTO_CANCEL != 0) remove(key)
         return true
     }
@@ -162,6 +206,8 @@ class NoticeService : NotificationListenerService() {
         all.filter { it.groupKey == sbn.groupKey && it.key != key }.singleOrNull()
             ?.takeIf { it.isClearable && it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 }?.let { remove(it.key) }
     }
+
+    fun press(item: Live, button: Int) { runCatching { launch(active(item.id)?.let { OngoingRules.find(item, button, it.notification, locked()) }) } }
 
     /** 알림 접근이 막 거둬졌으면 SecurityException 이 난다 */
     private fun remove(key: String) { runCatching { cancelNotification(key) } }

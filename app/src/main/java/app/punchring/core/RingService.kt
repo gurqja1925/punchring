@@ -35,6 +35,7 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
     private var front: String? = null            // 앞에 뜬 앱
     private var fresh = false                    // front 를 화면이 꺼진 뒤에 새로 들었나. 아니면 잠겼을 때 잠금 화면 뒤에 있는 앱이다
     private var top: String? = null              // front 의 맨 위 화면(액티비티)
+    private var wasShut = false                  // 잠겼거나 꺼져 있었나
     private var recents = false                  // 최근 앱 화면이 앞에 뜬 앱을 가렸나
     private val kinds = HashMap<String, HideRules.Kind>()   // 앱마다 한 번만 묻는다. 앱을 업데이트하면 바뀔 수 있어 화면이 꺼질 때 비운다
     private val saved get() = getSharedPreferences("front", MODE_PRIVATE)
@@ -91,7 +92,7 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
     /** 숨길지, 상태를 모을지 다시 정한다. */
     private fun refresh() {
         val shown = overlay ?: return
-        val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val locked = checkLock()
         val seen = front.takeIf { fresh || !locked }
         val main = Prefs.screenOf(this) == "main"
         Hub.update { it.copy(frontApp = seen.orEmpty()) }
@@ -109,6 +110,18 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
         // 금융 앱은 숨기지 않기로 했어도 찍지 않는다
         if (!hide && prefs.matchBackdrop && !HideRules.isFinance(seen.orEmpty())) backdrop?.soon()
         else { backdrop?.stop(); if (!hide) Hub.update { it.copy(backdrop = 0) } }
+    }
+
+    /** 화면이 켜진 채 잠기기도 한다(앱 고정 풀기, 접기). 그때는 방송이 없어, 창이 바뀔 때마다 보고 내용을 가린다. */
+    private fun checkLock(): Boolean {
+        val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val shut = locked || !getSystemService(PowerManager::class.java).isInteractive
+        if (shut != wasShut) {
+            wasShut = shut
+            if (shut) { LiveCenter.noticesGone(); overlay?.fold() }
+            NoticeService.instance?.readRunning()
+        }
+        return locked
     }
 
     private fun kindOf(pkg: String) = kinds.getOrPut(pkg) {
@@ -133,6 +146,7 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
 
     private fun onWindow(event: AccessibilityEvent) {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        checkLock()
         val pkg = event.packageName?.toString() ?: return
         val window = event.className?.toString() ?: return
         if (event.contentChangeTypes and CLOSING != 0) return
@@ -181,8 +195,8 @@ class RingService : AccessibilityService(), SharedPreferences.OnSharedPreference
                     handler.postDelayed(chargeStart, CHARGE_WAIT_MS)
                 }
                 Intent.ACTION_POWER_DISCONNECTED -> { handler.removeCallbacks(chargeStart); LiveCenter.unplugged() }
-                Intent.ACTION_SCREEN_OFF -> { fresh = false; recents = false; kinds.clear(); refresh(); LiveCenter.noticesGone() }   // 읽던 알림이 잠금 화면에 남지 않게
-                else -> { refresh(); LiveCenter.publish() }
+                Intent.ACTION_SCREEN_OFF -> { fresh = false; recents = false; kinds.clear(); refresh(); LiveCenter.noticesGone(); NoticeService.instance?.readRunning() }   // 읽던 알림이 잠금 화면에 남지 않게
+                else -> { refresh(); NoticeService.instance?.readRunning(); LiveCenter.publish() }
             }
         }
     }

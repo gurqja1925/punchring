@@ -63,4 +63,24 @@ class LiveQueueTest {
         q.put(Live.Recording(startedAt = 0), Long.MAX_VALUE)
         assertEquals(listOf("timer", "n1", "recording"), ids(0))
     }
+
+    private fun call(id: String, incoming: Boolean) = Live.Call(id, "p", "앱", null, "엄마", null, incoming, false, 0, emptyList())
+    private fun job(id: String, kind: Live.Ongoing.Kind, percent: Int = 0) = Live.Ongoing(id, kind, "p", "앱", null, null, "", "", "", "", percent, emptyList())
+
+    @Test fun wholeOrder() {
+        val right = listOf(
+            call("걸려 옴", true), Live.Timer(endsAt = 0, totalMs = 1, ringing = true), notice("새 알림"), call("통화", false), job("길", Live.Ongoing.Kind.ROUTE),
+            Live.Timer(id = "도는 타이머", endsAt = 9, totalMs = 9), job("배달", Live.Ongoing.Kind.TRACK), Live.Recording(startedAt = 0), song("a", true),
+            job("내려받기", Live.Ongoing.Kind.TASK), Live.Charging(watts = 1f, minutesToFull = 3), Live.LowBattery(percent = 15),
+        )
+        right.shuffled(java.util.Random(4)).forEach { q.put(it, 9) }
+        assertEquals(right, q.items(0))
+    }
+
+    @Test fun updatesKeepTheirPlace() {
+        q.keep(job("a", Live.Ongoing.Kind.TASK)); q.keep(job("b", Live.Ongoing.Kind.TASK)); q.keep(job("a", Live.Ongoing.Kind.TASK, 50))
+        assertEquals("새로 시작한 것이 앞, 값이 바뀌어도 자리는 그대로", listOf("b", "a"), ids(0))
+        assertEquals(50, (q.items(0)[1] as Live.Ongoing).percent)
+        assertNull(q.nextExpiry())
+    }
 }

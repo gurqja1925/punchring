@@ -10,6 +10,8 @@ class LiveQueue {
     private var closedTrack: String? = null      // 사용자가 닫은 곡. 다른 곡이 나올 때까지 다시 띄우지 않는다
 
     fun put(item: Live, until: Long) { slots.remove(item.id); slots[item.id] = Slot(item, until) }
+    /** 있던 자리에서 값만 바꾼다. 자주 바뀌는 둘이 번갈아 앞에 나서지 않게 */
+    fun keep(item: Live) { slots[item.id] = Slot(item, Long.MAX_VALUE) }
     fun remove(id: String) { slots.remove(id) }
     fun removeAll(gone: (Live) -> Boolean) { slots.values.removeAll { gone(it.item) } }
 
@@ -39,12 +41,14 @@ class LiveQueue {
     fun nextExpiry(): Long? = slots.values.minOfOrNull { it.until }?.takeIf { it != Long.MAX_VALUE }
 
     private fun rank(item: Live) = when (item) {
-        is Live.Notice -> 0
-        is Live.Timer -> if (item.ringing) -1 else 1      // 울리는 것은 바로 끌 수 있게 맨 앞
-        is Live.Recording -> 2
-        is Live.Music -> 3
-        is Live.Charging -> 4
-        is Live.LowBattery -> 5
+        is Live.Call -> if (item.incoming) 0 else 3
+        is Live.Timer -> if (item.ringing) 1 else 5       // 울리는 것은 바로 끌 수 있게 앞에
+        is Live.Notice -> 2
+        is Live.Ongoing -> when (item.kind) { Live.Ongoing.Kind.ROUTE -> 4; Live.Ongoing.Kind.TRACK -> 6; Live.Ongoing.Kind.TASK -> 9 }
+        is Live.Recording -> 7
+        is Live.Music -> 8
+        is Live.Charging -> 10
+        is Live.LowBattery -> 11
     }
 
     companion object {
